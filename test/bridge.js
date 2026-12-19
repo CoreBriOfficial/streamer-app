@@ -15,7 +15,7 @@ const script = src.match(/const KICK_BRIDGE_JS = `([\s\S]*?)`;/)[1].replace(/\\\
     window.fetch = async (url, init) => {
       const body = JSON.parse(init.body); window.__calls.push([url, body]);
       const j = url.endsWith('/auth/connection') ? { data: { token: 'jwt-abc', ttl: 2700 } }
-        : url.includes('/channels/555/') ? { data: { connections: [{ provider: 'centrifugo', credentials: { url: 'wss://realtime.us-west-2.platform.kick.com/connection/websocket' } }], mode: 'websocket' } }
+        : url.endsWith('/realtime/connection') && body.capabilities ? { data: { connections: [{ provider: 'centrifugo', credentials: { url: 'wss://realtime.us-west-2.platform.kick.com/connection/websocket' } }], mode: 'websocket' } }
         : { data: {} };
       return { status: 200, ok: true, json: async () => j };
     };
@@ -28,7 +28,8 @@ const script = src.match(/const KICK_BRIDGE_JS = `([\s\S]*?)`;/)[1].replace(/\\\
   ok(neg.token === 'jwt-abc' && neg.connections && neg.connections[0].provider === 'centrifugo', 'negotiate: ' + JSON.stringify(neg));
   const calls = await p.evaluate(() => window.__calls);
   ok(calls[0][1].client_id && calls[1][1].client.id === calls[0][1].client_id && calls[1][1].client.type === 'web', 'same client id, type web');
-  ok(JSON.stringify(calls[1][1].accepted_providers) === '[{"provider":"centrifugo"},{"provider":"pusher"}]', 'providers offered');
+  ok(JSON.stringify(calls[1][1].capabilities.accepted_providers) === '[{"provider":"centrifugo"},{"provider":"pusher"}]', 'providers offered under capabilities');
+  ok(calls[1][0] === 'https://web.kick.com/api/v1/realtime/connection', 'asks the main connection endpoint first');
   await p.evaluate(() => window.__kopen(1, 'wss://realtime.us-west-2.platform.kick.com/connection/websocket'));
   await p.waitForTimeout(50);
   await p.evaluate(() => window.__ksend(1, '{"connect":{}}'));

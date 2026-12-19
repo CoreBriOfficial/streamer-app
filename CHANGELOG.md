@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-beta.4
+
+- **Kick fix, part 2.** Kick accepted the guest pass but rejected the connection request (error 400) because the request was shaped wrong. It now matches what kick.com sends. If Kick still refuses, Settings › Kick shows Kick's own error message.
+
 ## 0.1.0-beta.3
 
 - **Kick fix.** Kick replaced its old chat system in October 2026, so beta.2 kept reconnecting with "App key … not in this cluster". The app now asks Kick which chat system to use, like kick.com does, gets a guest pass (no Kick login), and connects through a hidden kick.com window.

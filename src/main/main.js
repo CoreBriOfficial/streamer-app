@@ -189,13 +189,13 @@ const KICK_BRIDGE_JS = `(() => {
     const t = await window.__ktoken();
     out.steps.push('token ' + (t.status || t.err));
     out.token = t.token; out.ttl = t.ttl;
-    const body = { client: { id: cid(), type: 'web' }, accepted_providers: [{ provider: 'centrifugo' }, { provider: 'pusher' }] };
-    const paths = ['channels/' + room + '/chat/connection'];
+    const body = { client: { id: cid(), type: 'web' }, capabilities: { accepted_providers: [{ provider: 'centrifugo' }, { provider: 'pusher' }] } };
+    const paths = ['connection', 'channels/' + room + '/chat/connection'];
     if (chan) paths.push('channels/' + chan + '/chat/connection');
-    paths.push('connection');
     for (const p of paths) {
       const r = await post('https://web.kick.com/api/v1/realtime/' + p, body);
-      out.steps.push(p + ' ' + (r.status || r.err));
+      const why = !r.ok && r.j ? ' ' + String(r.j.message || r.j.error || JSON.stringify(r.j)).slice(0, 90) : '';
+      out.steps.push(p + ' ' + (r.status || r.err) + why);
       const conns = r.j && r.j.data && r.j.data.connections;
       if (Array.isArray(conns) && conns.length) { out.connections = conns; break; }
     }
