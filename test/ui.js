@@ -24,6 +24,10 @@ fs.mkdirSync(OUT, { recursive: true });
 
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  // Emote pictures come from CDNs this test machine can't reach, so stand-in pictures are served for them.
+  const fakeEmote = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'icon.png'));
+  for (const host of ['https://static-cdn.jtvnw.net/**', 'https://files.kick.com/**', 'https://cdn.7tv.app/**', 'https://cdn.betterttv.net/**', 'https://cdn.frankerfacez.com/**'])
+    await ctx.route(host, r => r.fulfill({ status: 200, contentType: 'image/png', body: fakeEmote }));
   const errors = [];
   await ctx.exposeBinding('__emit', (_s, ch, d) => ov.broadcast(ch, d));
   // keep the overlay server's settings in step with the app window's, like the real app does
@@ -45,6 +49,9 @@ fs.mkdirSync(OUT, { recursive: true });
       config: async () => ({ appName: 'Hearth Live', version: '0.1.0-beta.1', twitchClientId: '', updateRepo: 'me/app', betaUnlocksPro: true }),
       request: async ({ url, method = 'GET', body }) => {
         const u = new URL(url); const p = u.pathname;
+        if (u.hostname === '7tv.io' && p.startsWith('/v3/users/twitch/')) return ok({ emote_set: { emotes: [{ id: 'e1', name: 'catJAM', data: { host: { url: '//cdn.7tv.app/emote/e1', files: [{ name: '1x.webp' }] } } }] } });
+        if (u.hostname === 'api.betterttv.net' && p.includes('/users/twitch/')) return ok({ channelEmotes: [{ id: 'b1', code: 'monkaS' }], sharedEmotes: [] });
+        if (u.hostname === '7tv.io' || u.hostname === 'api.betterttv.net' || u.hostname === 'api.frankerfacez.com') return { ok: false, status: 404 };
         if (p.endsWith('/validate')) return ok({ login: 'teststreamer' });
         if (p === '/helix/users') return ok({ data: [user] });
         if (p === '/helix/streams') return ok({ data: [{ started_at: new Date(Date.now() - 5400e3).toISOString(), viewer_count: 42, title: 'Card pack night!', game_name: 'Just Chatting', thumbnail_url: 'https://x/{width}x{height}.jpg' }] });
@@ -240,6 +247,12 @@ fs.mkdirSync(OUT, { recursive: true });
 
   await page.click('nav.side a[data-page="chatoverlay"]'); await page.waitForTimeout(300);
   await page.click('[data-act="testChat"]');
+  // 7TV / BTTV emotes
+  await page.click('nav.side a[data-page="dashboard"]'); await page.waitForTimeout(200);
+  await page.evaluate(() => App.onChat({ kind: 'chat', id: 'emo1', login: 'nightowl', name: 'nightowl', color: '#F5B544', badges: { subscriber: '1' }, text: 'catJAM this song monkaS', platform: 'twitch', time: Date.now() }));
+  await page.waitForTimeout(150);
+  check(await page.locator('.chatline img.e[src*="cdn.7tv.app/emote/e1"]').count() >= 1, '7TV emote shows in chat');
+  check(await page.locator('.chatline img.e[src*="cdn.betterttv.net/emote/b1"]').count() >= 1, 'BTTV emote shows in chat');
   // Giveaways
   await page.click('nav.side a[data-page="giveaways"]'); await page.waitForTimeout(200);
   await page.fill('[data-bind="giveaway.keyword"]', '!hearth'); await page.press('[data-bind="giveaway.keyword"]', 'Tab'); await page.waitForTimeout(200);

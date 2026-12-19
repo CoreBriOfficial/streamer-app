@@ -1,6 +1,6 @@
 'use strict';
 // Web requests made for the app window. Only known hosts are allowed.
-const ALLOWED = new Set(['id.twitch.tv', 'api.twitch.tv', 'discord.com', 'discordapp.com', 'api.github.com']);
+const ALLOWED = new Set(['id.twitch.tv', 'api.twitch.tv', 'discord.com', 'discordapp.com', 'api.github.com', '7tv.io', 'api.betterttv.net', 'api.frankerfacez.com']);
 const WEBHOOK_RE = /^https:\/\/(?:canary\.|ptb\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/;
 
 async function request({ url, method = 'GET', headers = {}, body, form }) {

@@ -1,5 +1,5 @@
 'use strict';
-/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit, GiveawayKit, PF_ICON */
+/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit, GiveawayKit, PF_ICON, EmoteKit */
 
 const chk = (bind, on, label) => `<label class="chk"><input type="checkbox" data-bind="${bind}" ${on ? 'checked' : ''}>${label}</label>`;
 const inp = (bind, val, label, extra = '') => `<label class="f">${label}<input class="i" data-bind="${bind}" value="${esc(val)}" ${extra}></label>`;
@@ -302,11 +302,22 @@ App.pages.chatoverlay = {
         <h2>Behavior</h2><div class="g2">${sel('chatOverlay.fadeAfter', o.fadeAfter, 'Fade out after', [[0, 'Never'], [10, '10 seconds'], [30, '30 seconds'], [60, '60 seconds'], [120, '2 minutes']])}${sel('chatOverlay.animation', o.animation, 'Animation', [['slide', 'Slide in'], ['fade', 'Fade in'], ['pop', 'Pop'], ['none', 'None']])}</div>
         <h2>Hide</h2>${chk('chatOverlay.hideCommands', o.hideCommands, 'Commands (messages starting with !)')}${chk('chatOverlay.hideBots', o.hideBots, 'Bot replies from this app')}
         ${inp('chatOverlay.hiddenUsers', o.hiddenUsers, 'Hide these users')}
-        <div class="muted">7TV, BTTV and FFZ emotes are coming in a later beta.</div>
+        <h2>Extra emotes</h2><div class="muted" style="margin-bottom:6px">Shows your channel's and the global emotes from these services, in the app and on stream.</div>
+        <div id="emoteState">${emoteStateHtml()}</div>
       </section></div>`;
   },
-  onBind(key) { if (key.startsWith('chatOverlay.')) api.emit('chat', { type: 'config' }); }
+  onBind(key) {
+    if (key.startsWith('chatOverlay.')) api.emit('chat', { type: 'config' });
+    if (key.startsWith('emotes.')) App.loadEmotes();
+  },
+  onEmotes() { const el = document.getElementById('emoteState'); if (el) el.innerHTML = emoteStateHtml(); }
 };
+function emoteStateHtml() {
+  const S = App.S.emotes || {}, c = App.emoteCounts;
+  const n = (k) => c ? ` <span class="muted">· ${c[k]} emotes</span>` : '';
+  return `${chk('emotes.seventv', S.seventv !== false, '7TV' + n('7TV'))}${chk('emotes.bttv', S.bttv !== false, 'BetterTTV' + n('BTTV'))}${chk('emotes.ffz', S.ffz !== false, 'FrankerFaceZ' + n('FFZ'))}
+    <div class="btns"><button class="btn sm" data-act="reloadEmotes">Reload emotes</button><span class="muted small">Added a new emote? Reload to get it.</span></div>`;
+}
 Object.assign(App.actions, {
   async chatStyle(el) {
     const presets = {
@@ -800,6 +811,7 @@ App.pages.giveaways = {
 };
 
 Object.assign(App.actions, {
+  async reloadEmotes() { await this.loadEmotes(); this.toast('Emotes reloaded.'); },
   async gaOpen() {
     const g = App.S.giveaway, kw = String(g.keyword || '').trim();
     if (!kw) return this.toast('Type the word people should enter with first.', true);

@@ -12,6 +12,7 @@ const IRC = require('../src/renderer/irc');
 const { Bot, openPack, formatDuration } = require('../src/renderer/bot');
 const Kick = require('../src/renderer/kick');
 const GA = require('../src/renderer/giveaway');
+const EK = require('../src/renderer/emotes');
 
 let passed = 0;
 const tests = [];
@@ -176,6 +177,32 @@ test('Kick messages, emotes and alerts are read correctly', () => {
   assert.deepStrictEqual([h.kind, h.amount], ['raid', 12]);
   assert.strictEqual(Kick.toEvent('App\\Events\\FollowersUpdated', { followersCount: 5 }), null, 'count-only follow updates are ignored');
   assert.strictEqual(Kick.toEvent('App\\Events\\FollowersUpdated', { followed: true, username: 'F' }).kind, 'follow');
+});
+
+test('7TV, BTTV and FFZ emotes load and replace words', async () => {
+  const answers = {
+    'https://7tv.io/v3/users/twitch/123': { emote_set: { emotes: [{ id: 'a1', name: 'catJAM', data: { host: { url: '//cdn.7tv.app/emote/a1', files: [{ name: '1x.webp' }, { name: '2x.webp' }] } } }, { id: 'a2', name: 'Shared', data: { host: { url: '//cdn.7tv.app/emote/a2', files: [{ name: '1x.avif' }] } } }] } },
+    'https://7tv.io/v3/emote-sets/global': { emotes: [{ id: 'g1', name: 'EZ', data: { host: { url: '//cdn.7tv.app/emote/g1', files: [{ name: '1x.webp' }] } } }] },
+    'https://api.betterttv.net/3/cached/users/twitch/123': { channelEmotes: [{ id: 'b1', code: 'monkaS' }], sharedEmotes: [{ id: 'b2', code: 'Shared' }] },
+    'https://api.betterttv.net/3/cached/emotes/global': [{ id: 'b3', code: 'LUL' }],
+    'https://api.frankerfacez.com/v1/room/id/123': { sets: { 9: { emoticons: [{ name: 'OMEGALUL', urls: { 1: '//cdn.frankerfacez.com/emote/1/1' } }] } } },
+    'https://api.frankerfacez.com/v1/set/global': { default_sets: [3], sets: { 3: { emoticons: [{ name: 'ZrehplaR', urls: { 1: 'https://cdn.frankerfacez.com/emote/2/1' } }] }, 4: { emoticons: [{ name: 'NotDefault', urls: { 1: 'x' } }] } } }
+  };
+  const get = async (url) => (answers[url] ? { ok: true, data: answers[url] } : { ok: false, status: 404 });
+  const { map, counts } = await EK.load('123', get);
+  assert.strictEqual(map.get('catJAM').url, 'https://cdn.7tv.app/emote/a1/1x.webp');
+  assert.strictEqual(map.get('Shared').source, '7TV', '7TV wins a name clash');
+  assert.strictEqual(map.get('monkaS').url, 'https://cdn.betterttv.net/emote/b1/1x');
+  assert.strictEqual(map.get('OMEGALUL').url, 'https://cdn.frankerfacez.com/emote/1/1');
+  assert(map.has('ZrehplaR') && !map.has('NotDefault'), 'FFZ global uses default sets only');
+  assert.deepStrictEqual(counts, { '7TV': 3, BTTV: 2, FFZ: 2 });
+  const pieces = EK.apply([{ type: 'text', text: 'lol catJAM  so good ' }, { type: 'emote', id: '25', text: 'Kappa' }, { type: 'text', text: ' monkaS' }], map);
+  assert.deepStrictEqual(pieces.map(p => p.type + ':' + p.text), ['text:lol ', 'emote:catJAM', 'text:  so good ', 'emote:Kappa', 'text: ', 'emote:monkaS']);
+  assert.strictEqual(EK.apply([{ type: 'text', text: 'catjam' }], map)[0].type, 'text', 'names match exactly');
+  const off = await EK.load('123', get, { seventv: false, bttv: true, ffz: false });
+  assert(!off.map.has('catJAM') && off.map.has('LUL'), 'services can be turned off');
+  const broken = await EK.load('123', async () => { throw new Error('offline'); });
+  assert.strictEqual(broken.map.size, 0, 'offline is fine');
 });
 
 test('giveaway entries, rules and winner picks', () => {

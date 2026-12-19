@@ -62,6 +62,7 @@ const App = {
   cfg: null, S: null, tw: null, bot: null, page: 'dashboard',
   chat: [], events: [], queue: [], session: { followers: 0, subs: 0, bits: 0, redeems: 0, since: Date.now() },
   overlay: {}, update: null, pages: {}, actions: {}, timers: [], loginCancelled: false,
+  emotes: new Map(), emoteCounts: null,
 
   // ---------- storage ----------
   async save(key, value) {
@@ -191,6 +192,8 @@ const App = {
     this.kick.on('warning', (w) => this.toast(w, true));
     if (this.S.kick && this.S.kick.chatroomId) this.kick.connect(this.S.kick);
     tw.refreshStream().catch(() => {});
+    this.loadEmotes();
+    this.timers.push(setInterval(() => this.loadEmotes(), 15 * 60000));
     this.timers.push(setInterval(() => tw.refreshStream().catch(() => {}), 60000));
     this.timers.push(setInterval(() => this.runTimers(), 30000));
     this.renderShell();
@@ -297,7 +300,22 @@ const App = {
     return true;
   },
 
+  async loadEmotes() {
+    const u = this.tw && this.tw.user;
+    if (!u || !u.id) return;
+    try {
+      const { map, counts } = await EmoteKit.load(u.id, (url) => api.request({ url, headers: { Accept: 'application/json' } }), this.S.emotes || {});
+      this.emotes = map; this.emoteCounts = counts;
+      this.call('onEmotes');
+    } catch (e) { console.warn('emotes', e); }
+  },
+  withEmotes(m) {
+    m.pieces = EmoteKit.apply(m.pieces || [{ type: 'text', text: m.text }], this.emotes);
+    return m;
+  },
+
   onChat(m) {
+    this.withEmotes(m);
     this.chat.push(m); if (this.chat.length > 300) this.chat.shift();
     const st = this.S.stats.chatters; st[m.login] = (st[m.login] || 0) + 1;
     if (m.bits) this.onEvent({ kind: 'bits', user: m.name, amount: m.bits, fromChat: true });
@@ -313,7 +331,7 @@ const App = {
   sayAsBot(text) {
     if (!this.tw.say(text)) return;
     const u = this.tw.user;
-    const m = { kind: 'chat', id: 'self-' + uid(), login: u.login, name: u.name, color: '', badges: { broadcaster: '1' }, text, pieces: [{ type: 'text', text }], isBot: true, self: true, isBroadcaster: true, isMod: true, time: Date.now() };
+    const m = { kind: 'chat', id: 'self-' + uid(), login: u.login, name: u.name, color: '', badges: { broadcaster: '1' }, text, pieces: EmoteKit.apply([{ type: 'text', text }], this.emotes), isBot: true, self: true, isBroadcaster: true, isMod: true, time: Date.now() };
     this.chat.push(m);
     if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
     this.call('onChat', m);
@@ -324,7 +342,7 @@ const App = {
     if (!text) return;
     if (!this.tw.say(text)) return this.toast('Chat is not connected yet.', true);
     const u = this.tw.user;
-    const m = { kind: 'chat', id: 'self-' + uid(), login: u.login, name: u.name, color: '', badges: { broadcaster: '1' }, text, pieces: [{ type: 'text', text }], self: true, isBroadcaster: true, isMod: true, time: Date.now() };
+    const m = { kind: 'chat', id: 'self-' + uid(), login: u.login, name: u.name, color: '', badges: { broadcaster: '1' }, text, pieces: EmoteKit.apply([{ type: 'text', text }], this.emotes), self: true, isBroadcaster: true, isMod: true, time: Date.now() };
     this.chat.push(m);
     if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
     this.call('onChat', m);
