@@ -31,6 +31,8 @@ function createWindow() {
     }
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  // Closing the main window quits the app. The hidden kick.com window must not keep it running in the background.
+  win.on('closed', () => { win = null; kickBridge.stop(); app.quit(); });
   // Never navigate the app window away; open web links in the normal browser.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file://')) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
@@ -267,7 +269,10 @@ const kickBridge = {
   stop() { clearInterval(this.poll); this.ids.clear(); if (this.win && !this.win.isDestroyed()) this.win.destroy(); this.win = null; this.ready = null; return true; }
 };
 
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('second-instance', () => {
+  if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); }
+  else if (app.isReady()) createWindow();
+});
 
 app.whenReady().then(async () => {
   store = new Store(path.join(app.getPath('userData'), 'settings.json'));
@@ -276,5 +281,5 @@ app.whenReady().then(async () => {
   createWindow();
 });
 
-app.on('before-quit', () => { try { store && store.saveNow(); } catch {} });
+app.on('before-quit', () => { try { store && store.saveNow(); } catch {} try { kickBridge.stop(); } catch {} });
 app.on('window-all-closed', () => app.quit());

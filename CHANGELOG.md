@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-beta.5
+
+- **Fixed an error when closing the app.** With Kick connected, the hidden kick.com window kept the app running after you closed it, and opening it again showed "Object has been destroyed". Closing the window now fully quits the app.
+
 ## 0.1.0-beta.4
 
 - **Kick fix, part 2.** Kick accepted the guest pass but rejected the connection request (error 400) because the request was shaped wrong. It now matches what kick.com sends. If Kick still refuses, Settings › Kick shows Kick's own error message.
