@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Label</title>
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  #l { display: inline-block; max-width: 100%; box-sizing: border-box; white-space: nowrap; line-height: 1.2; }
+  body.align-center { text-align: center; } body.align-right { text-align: right; }
+  #l.boxed { padding: .15em .5em; border-radius: .3em; }
+  .in-fade { animation: inFade .5s both; }
+  .in-pop { animation: inPop .45s cubic-bezier(.3,1.6,.6,1) both; display: inline-block; }
+  .in-slide { animation: inSlide .5s cubic-bezier(.2,.9,.3,1) both; display: inline-block; }
+  @keyframes inFade { from { opacity: 0; } }
+  @keyframes inPop { from { opacity: 0; transform: scale(.6); } }
+  @keyframes inSlide { from { opacity: 0; transform: translateY(60%); } }
+</style>
+</head>
+<body>
+<span id="l"></span>
+<script src="/overlay/common.js"></script>
+<script src="/overlay/labels-kit.js"></script>
+<script>
+(async function () {
+  const el = document.getElementById('l');
+  const id = OV.params.get('l');
+  const preview = OV.params.get('preview') === '1';
+  let label = LabelsKit.normalize({}), data = { log: [], totals: {} }, ctx = {}, last = null;
+
+  async function load() {
+    const cfg = await OV.config('labels');
+    label = LabelsKit.normalize((cfg.labels || []).find(x => x.id === id) || (cfg.labels || [])[0]);
+    data = { log: cfg.log || [], totals: cfg.totals || {} };
+    ctx = { streamStart: cfg.streamStart || 0, appStart: cfg.appStart || 0 };
+    style(); last = null; draw();
+  }
+
+  function style() {
+    const s = label.style, r = el.style;
+    r.fontFamily = `"${s.font}", Inter, "Segoe UI", sans-serif`; r.fontSize = (Number(s.size) || 36) + 'px'; r.color = s.color;
+    r.fontWeight = s.bold ? '800' : '400'; r.fontStyle = s.italic ? 'italic' : 'normal';
+    r.textTransform = s.upper ? 'uppercase' : 'none'; r.letterSpacing = (Number(s.spacing) || 0) / 10 + 'em';
+    r.textShadow = s.shadow ? '0 2px 8px rgba(0,0,0,.65)' : 'none';
+    r.webkitTextStroke = Number(s.outline) > 0 ? `${Number(s.outline)}px ${s.outlineColor}` : '0';
+    r.paintOrder = 'stroke fill';
+    r.background = Number(s.bgOpacity) > 0 ? OV.rgba(s.bg, Number(s.bgOpacity)) : 'transparent';
+    el.classList.toggle('boxed', Number(s.bgOpacity) > 0);
+    document.body.className = 'align-' + s.align;
+  }
+
+  function draw() {
+    let v = LabelsKit.compute(label, data, ctx);
+    if (v.empty && preview) v = { text: LabelsKit.fill(label.text || LabelsKit.TYPES[label.type].tpl, { name: 'nightowl', amount: '25', count: '128', reward: 'Hydrate!' }), empty: false };
+    if (v.text === last) return;
+    const changed = last !== null;
+    last = v.text;
+    el.textContent = v.text;
+    el.className = el.className.replace(/\bin-\w+/g, '').trim();
+    if (changed && label.animate && label.animate !== 'none') { void el.offsetWidth; el.classList.add('in-' + label.animate); }
+  }
+
+  await load();
+  // Periods like "today" roll over on their own, so check again every minute.
+  setInterval(draw, 60000);
+  OV.listen('labels', (d) => {
+    if (d.type === 'config') return load();
+    if (d.type === 'stream') { ctx.streamStart = d.streamStart || 0; return draw(); }
+    if (d.type === 'event' && d.ev) { LabelsKit.addEvent(data, d.ev); draw(); }
+  });
+})();
+</script>
+</body>
+</html>

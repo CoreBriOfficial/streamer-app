@@ -14,6 +14,7 @@ const Kick = require('../src/renderer/kick');
 const GA = require('../src/renderer/giveaway');
 const EK = require('../src/renderer/emotes');
 const EV = require('../src/overlays/events-kit');
+const LB = require('../src/overlays/labels-kit');
 
 let passed = 0;
 const tests = [];
@@ -237,6 +238,38 @@ test('recent events widgets pick and word events', () => {
   assert.strictEqual(EV.format({ kind: 'follow', user: '<b>x</b>' }, {}), '<span class="name">&lt;b&gt;x&lt;/b&gt;</span>', 'names are escaped');
   assert.strictEqual(EV.normalize({ newestOnTop: 'false' }).newestOnTop, false);
   assert.strictEqual(EV.normalize({ style: { size: 40 } }).style.color, '#FFFFFF', 'missing settings get defaults');
+});
+
+test('labels: latest, top and counts for each period', () => {
+  const now = new Date(2026, 11, 19, 20, 0).getTime(); // Saturday evening
+  const day = 86400000, d = { log: [], totals: {} };
+  const add = (ev, ago) => LB.addEvent(d, { platform: 'twitch', ...ev, time: now - ago });
+  add({ kind: 'gift', user: 'oldbig', amount: 50 }, 45 * day);      // older than the 40-day log, all-time only
+  add({ kind: 'gift', user: 'lastmonth', amount: 20 }, 25 * day);  // November
+  add({ kind: 'gift', user: 'amy', amount: 5 }, 3 * day);          // this month, before this week (Wed)
+  add({ kind: 'gift', user: 'bob', amount: 3 }, 2 * 3600000);
+  add({ kind: 'gift', user: 'amy', amount: 1, platform: 'kick' }, 3600000);
+  add({ kind: 'follow', user: 'f1' }, 6 * day); add({ kind: 'follow', user: 'f2', platform: 'kick' }, 600000);
+  add({ kind: 'resub', user: 'loyal', months: 30 }, 10 * day); add({ kind: 'sub', user: 'newbie' }, 60000);
+  add({ kind: 'bits', user: 'c1', amount: 100 }, 5000); add({ kind: 'bits', user: 'c1', amount: 250 }, 4000);
+  const ctx = { now, streamStart: now - 3 * 3600000 };
+  const v = (l) => LB.compute(l, d, ctx).text;
+  assert.strictEqual(v({ type: 'latest-follower' }), 'f2');
+  assert.strictEqual(v({ type: 'latest-follower', platform: 'twitch' }), 'f1');
+  assert.strictEqual(v({ type: 'latest-sub' }), 'newbie');
+  assert.strictEqual(v({ type: 'latest-cheer', text: 'Last cheer: {name} ({amount})' }), 'Last cheer: c1 (250)');
+  assert.strictEqual(v({ type: 'top-gifter', period: 'stream' }), 'bob (3)');
+  assert.strictEqual(v({ type: 'top-gifter', period: 'month' }), 'amy (6)', 'Twitch and Kick add up');
+  assert.strictEqual(v({ type: 'top-gifter', period: 'month', platform: 'twitch' }), 'amy (5)');
+  assert.strictEqual(v({ type: 'top-gifter', period: 'all' }), 'oldbig (50)', 'all time keeps old events');
+  assert.strictEqual(v({ type: 'top-sub', period: 'all' }), 'loyal (30 months)');
+  assert.strictEqual(v({ type: 'count-followers', period: 'today' }), '1');
+  assert.strictEqual(v({ type: 'count-followers', period: 'week' }), '1', 'week starts Monday');
+  assert.strictEqual(v({ type: 'count-followers', period: 'month' }), '2');
+  assert.strictEqual(v({ type: 'count-gifted', period: 'all' }), '79');
+  assert.strictEqual(v({ type: 'count-bits', period: 'stream' }), '350');
+  assert.strictEqual(LB.compute({ type: 'top-raider', period: 'week', emptyText: 'Nobody yet' }, d, ctx).text, 'Nobody yet');
+  assert(!d.log.some(e => e.u === 'oldbig'), 'old events leave the log');
 });
 
 test('giveaway entries, rules and winner picks', () => {

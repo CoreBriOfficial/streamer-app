@@ -180,3 +180,5 @@ canvas.sched { width: 100%; max-width: 460px; aspect-ratio: 1; border-radius: va
 .ev-stage.ev-list iframe { height: 330px; max-width: 520px; }
 .ev-stage.ev-single iframe, .ev-stage.ev-rotate iframe { max-width: 760px; }
 .ev-kinds { margin: 6px 0 4px; }
+
+.lb-stage iframe { height: 120px; }

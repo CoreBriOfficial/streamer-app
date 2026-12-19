@@ -173,7 +173,7 @@ const App = {
     tw.on('chat', (m) => this.onChat(m));
     tw.on('event', (e) => this.onEvent(e));
     tw.on('clear', (c) => api.emit('chat', { type: 'clear', ...c }));
-    tw.on('stream', (st, was) => { if (st.live !== was) this.renderShell(true); this.call('onStream'); });
+    tw.on('stream', (st, was) => { if (st.live !== was) this.renderShell(true); this.noteStreamStart(st); this.call('onStream'); });
     tw.on('chatState', () => this.renderStatus());
     tw.on('esState', () => this.renderStatus());
     tw.on('warning', (w) => { this.warning = w; this.call('onWarning'); });
@@ -363,12 +363,26 @@ const App = {
     this.call('onEvent', ev);
   },
 
+  // "This stream" labels count from when the stream went live.
+  noteStreamStart(st) {
+    const t = st && st.live && st.startedAt ? Date.parse(st.startedAt) : 0;
+    const d = this.S.labelData || (this.S.labelData = { log: [], totals: {}, streamStart: 0 });
+    if (!t || d.streamStart === t) return;
+    d.streamStart = t; this.save('labelData.streamStart', t);
+    api.emit('labels', { type: 'stream', streamStart: t });
+  },
+
   // Keeps the last 100 events for the Recent events widgets, across restarts.
   recordRecent(ev) {
     if (!['follow', 'sub', 'resub', 'gift', 'bits', 'raid', 'redeem'].includes(ev.kind)) return;
     const r = { kind: ev.kind, user: ev.user, amount: ev.amount, months: ev.months, reward: ev.reward, platform: ev.platform || 'twitch', time: ev.time };
     this.save('recentEvents', [r, ...(this.S.recentEvents || [])].slice(0, 100));
     api.emit('events', { type: 'event', ev: r });
+    const d = this.S.labelData || (this.S.labelData = { log: [], totals: {}, streamStart: 0 });
+    LabelsKit.addEvent(d, r);
+    this.save('labelData', d);
+    api.emit('labels', { type: 'event', ev: r });
+    this.call('onLabels');
   },
 
   // Kick alerts use their own settings when "Use different alerts for Kick" is on, otherwise the Twitch ones.

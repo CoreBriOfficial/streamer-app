@@ -79,6 +79,13 @@ const DEFAULTS = {
     { id: 'recent-ticker', name: 'Recent events ticker', layout: 'ticker', label: 'RECENT', kinds: { follow: true, sub: true, gift: true, bits: true, raid: true, redeem: false }, count: 10 }
   ],
   recentEvents: [],
+  // Labels (Widgets › Labels): one line of text each, like "Latest follower" or "Top gifter this week".
+  labels: [
+    { id: 'label-follower', name: 'Latest follower', type: 'latest-follower' },
+    { id: 'label-sub', name: 'Latest subscriber', type: 'latest-sub' },
+    { id: 'label-top-gifter', name: 'Top gifter this month', type: 'top-gifter', period: 'month' }
+  ],
+  labelData: { log: [], totals: {}, streamStart: 0 },
   giveaway: { keyword: '!enter', who: 'everyone', announce: true, removeWinners: true, open: false, round: 1, entries: [], winners: [] },
   stats: { chatters: {} }
 };

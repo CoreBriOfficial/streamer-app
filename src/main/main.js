@@ -17,6 +17,7 @@ let store = null;
 let overlay = null;
 let overlayPort = null;
 let overlayError = null;
+const APP_START = Date.now();
 const mediaDir = () => path.join(app.getPath('userData'), 'media');
 
 function createWindow() {
@@ -45,6 +46,7 @@ async function startOverlayServer() {
     overlayDir: path.join(__dirname, '..', 'overlays'),
     mediaDir: mediaDir(),
     getConfig: (name) => {
+      if (name === 'labels') { const d = store.get('labelData') || {}; return { labels: store.get('labels'), log: d.log, totals: d.totals, streamStart: d.streamStart || 0, appStart: APP_START }; }
       if (name === 'events') return { widgets: store.get('eventWidgets'), recent: store.get('recentEvents') };
       if (name === 'chat') return { ...store.get('chatOverlay'), kickOn: !!store.get('kick.slug') };
       if (name === 'alerts') return { ...store.get('alerts'), masterVolume: store.get('settings.masterVolume') };

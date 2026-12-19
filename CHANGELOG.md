@@ -12,6 +12,13 @@
 - Starter widgets: Latest follower and a Recent events ticker, plus one-click Latest sub, Latest gifter, List and Rotating widgets.
 - Test buttons and a live preview with sample names.
 - Recent events are kept when you close the app.
+- Labels in Widgets › Labels: one line of plain text per OBS source, so you can drag each one anywhere on screen.
+- Latest labels: latest follower, subscriber, gifter, cheer, raider, channel point redeem, or any event.
+- Top labels: top gifter, top cheerer, top subscriber (most months), biggest raid and top redeemer.
+- Count labels: followers, subs, gifted subs, bits, raids and redeems.
+- Top and count labels work for this stream, today, this week, this month or all time, from Twitch, Kick or both.
+- Label text, font, size, color, outline, background, letter spacing, alignment, bold, italic, all caps and shadow, plus an animation when the label changes.
+- Starter labels: Latest follower, Latest subscriber and Top gifter this month.
 
 ## 0.1.0-beta.8
 

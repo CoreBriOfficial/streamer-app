@@ -1,5 +1,5 @@
 'use strict';
-/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit, GiveawayKit, PF_ICON, EmoteKit, EventsKit */
+/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit, GiveawayKit, PF_ICON, EmoteKit, EventsKit, LabelsKit */
 
 const chk = (bind, on, label) => `<label class="chk"><input type="checkbox" data-bind="${bind}" ${on ? 'checked' : ''}>${label}</label>`;
 const inp = (bind, val, label, extra = '') => `<label class="f">${label}<input class="i" data-bind="${bind}" value="${esc(val)}" ${extra}></label>`;
@@ -493,7 +493,7 @@ const proLocked = (what) => `<section class="card gold"><h2 class="warn">${what}
 
 // ====================== WIDGETS (free) ======================
 App.pages.widgets = {
-  preview: 'alerts', previewSound: false, alertTab: 'twitch', linkPlat: { alerts: 'both', chat: 'both' }, tab: 'alerts', evSel: 0,
+  preview: 'alerts', previewSound: false, alertTab: 'twitch', linkPlat: { alerts: 'both', chat: 'both' }, tab: 'alerts', evSel: 0, lbSel: 0,
   linkFor(k) { const u = App.overlayUrl(k), p = this.linkPlat[k]; return u && p !== 'both' ? `${u}?platform=${p}` : u; },
   render() {
     const A = App.S.alerts, v = App.overlay.viewers || {};
@@ -506,7 +506,8 @@ App.pages.widgets = {
         ${K.separate ? alertRows('alerts.kick', K, KICK_ALERT_TYPES, 'kick') + lookRow('alerts.kick.style', K.style || {})
           : '<div class="empty">Kick follows, subs, gifts and hosts use your Twitch alerts. Turn this on to give Kick its own messages, pictures, videos, sounds and colors.</div>'}`;
     } else editor = alertRows('alerts', A, ALERT_TYPES, 'twitch') + lookRow('alerts.style', A.style);
-    const pageTabs = `<div class="chips page-tabs">${[['alerts', 'Alerts & chat'], ['events', 'Recent events']].map(([t, l]) => `<button class="chip ${this.tab === t ? 'on' : ''}" data-act="widgetTab" data-t="${t}">${l}</button>`).join('')}</div>`;
+    const pageTabs = `<div class="chips page-tabs">${[['alerts', 'Alerts & chat'], ['events', 'Recent events'], ['labels', 'Labels']].map(([t, l]) => `<button class="chip ${this.tab === t ? 'on' : ''}" data-act="widgetTab" data-t="${t}">${l}</button>`).join('')}</div>`;
+    if (this.tab === 'labels') return `<div class="head"><div><h1>Widgets</h1><div class="sub">Labels are one line of plain text, like your latest follower or top gifter this week. Each one is its own OBS source you can drag anywhere.</div></div></div>${pageTabs}${labelsTab(this)}`;
     if (this.tab === 'events') return `<div class="head"><div><h1>Widgets</h1><div class="sub">Show who followed, subbed and gifted lately. Each one is its own OBS source.</div></div></div>${pageTabs}${eventsTab(this)}`;
     return `<div class="head"><div><h1>Widgets</h1><div class="sub">Each widget has its own OBS link. Add it in OBS as a Browser Source sized 1920 × 1080.</div></div>
       <button class="btn" data-act="refreshViewers">Check OBS connections</button></div>${pageTabs}
@@ -517,15 +518,66 @@ App.pages.widgets = {
     <section class="card"><div class="card-head"><h2>Alerts</h2><div class="muted">Use {user}, {amount}, {months}, {reward}</div></div>
       ${tabs}${editor}</section>`;
   },
+  onLabels() {
+    if (this.tab !== 'labels' || (document.activeElement && document.activeElement.matches('input, select, textarea'))) return;
+    App.rerender();
+  },
   mount(main) { api.overlayInfo().then(i => { App.overlay = i; }); if (this.tab === 'alerts') Preview.mount(this, main); },
   unmount() { if (this.tab === 'alerts') Preview.unmount(this); },
   onResize() { if (this.tab === 'alerts') Preview.fit(); },
   onBind(key, v, type) {
     if (key.startsWith('alerts.')) api.emit('alerts', { type: 'config' });
+    if (key.startsWith('labels.')) { api.emit('labels', { type: 'config' }); if (type === 'change' && /\.(type|period|platform|name|text|emptyText)$/.test(key)) App.rerender(); }
     if (key.startsWith('eventWidgets.')) { api.emit('events', { type: 'config' }); if (type === 'change' && /\.(layout|kinds|platform|name)/.test(key)) App.rerender(); }
     if (type === 'change' && /enabled|separate/.test(key)) App.rerender();
   }
 };
+
+// ---------- Labels ----------
+function lbUrl(l, preview) { const u = App.overlayUrl('labels'); return u ? `${u}?l=${encodeURIComponent(l.id)}${preview ? '&preview=1' : ''}` : ''; }
+const lbPeriodName = (p) => (LabelsKit.PERIODS.find(x => x[0] === p) || [p, p])[1];
+function lbTitle(l) {
+  const T = LabelsKit.TYPES[l.type] || {};
+  return l.name || (T.name + (T.group !== 'latest' ? ' · ' + lbPeriodName(l.period) : ''));
+}
+function lbValue(l) {
+  const d = App.S.labelData || {};
+  return LabelsKit.compute(l, d, { streamStart: d.streamStart || 0, appStart: App.session.since });
+}
+function labelsTab(page) {
+  const list = (App.S.labels || []).map(LabelsKit.normalize);
+  const groups = [['latest', 'Latest'], ['top', 'Top'], ['count', 'Counts']];
+  const typeSel = (p, val) => `<label class="f">Shows<select class="i" data-bind="${p}">${groups.map(([g, gl]) => `<optgroup label="${gl}">${Object.entries(LabelsKit.TYPES).filter(([, t]) => t.group === g).map(([k, t]) => `<option value="${k}" ${k === val ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</optgroup>`).join('')}</select></label>`;
+  const rows = list.map((l, j) => { const v = lbValue(l); return `<tr class="${j === page.lbSel ? 'sel' : ''}" data-act="lbSel" data-i="${j}"><td><b>${esc(lbTitle(l))}</b></td><td class="${v.empty ? 'muted' : ''}">${esc(v.text)}</td><td>${l.platform === 'both' ? 'Twitch + Kick' : l.platform === 'kick' ? 'Kick' : 'Twitch'}</td><td style="text-align:right">${copyBtn(lbUrl(l))}</td></tr>`; }).join('');
+  const head = `<section class="card"><div class="card-head"><h2>Your labels</h2><button class="btn primary sm" data-act="lbAdd">+ New label</button></div>
+    ${list.length ? `<div style="overflow-x:auto"><table class="t"><thead><tr><th style="width:36%">Label</th><th style="width:30%">Right now</th><th style="width:14%">From</th><th style="width:20%"></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">No labels yet. Click + New label.</div>'}
+    <div class="muted" style="margin-top:8px">In OBS, add each label as a Browser Source (about 800 × 80) and drag it wherever you want. Labels are see-through, so only the text shows.</div></section>`;
+  if (!list.length) return head;
+  const i = Math.min(page.lbSel, list.length - 1), l = list[i], p = `labels.${i}`, st = l.style, T = LabelsKit.TYPES[l.type] || {};
+  const color = (k, lab) => `<label class="f">${lab}<input type="color" data-bind="${p}.style.${k}" value="${esc(st[k])}"></label>`;
+  const vars = T.group === 'count' ? '{count}' : T.group === 'top' ? '{name}, {amount}' : l.type === 'latest-redeem' ? '{name}, {reward}' : '{name}, {amount}';
+  return head + `<section class="card"><div class="card-head"><h2>${esc(lbTitle(l))}</h2><div class="btns"><button class="btn sm" data-act="lbDup" data-i="${i}">Duplicate</button><button class="btn sm danger" data-act="lbDel" data-i="${i}">Delete</button></div></div>
+    <div class="ev-stage lb-stage"><iframe id="lbFrame" title="Label preview" src="${esc(lbUrl(l, true))}"></iframe></div>
+    <div class="btns" style="margin-top:8px"><span class="muted">Test:</span>${[['follow', 'Follow'], ['sub', 'Sub'], ['gift', 'Gift 5'], ['bits', 'Bits 500'], ['raid', 'Raid']].map(([k, lab]) => `<button class="btn sm fill" data-act="lbTest" data-k="${k}">${lab}</button>`).join('')}<span class="muted small">Tests only show in the preview and OBS. They don't count toward your totals.</span></div>
+  </section>
+  <div class="row">
+    <section class="card grow1"><h2>What it shows</h2>
+      ${typeSel(p + '.type', l.type)}
+      <div class="g2">${T.group !== 'latest' ? sel(p + '.period', l.period, 'For', LabelsKit.PERIODS) : '<span></span>'}${sel(p + '.platform', l.platform, 'From', [['both', 'Twitch and Kick'], ['twitch', 'Twitch only'], ['kick', 'Kick only']])}</div>
+      ${inp(p + '.name', l.name, 'Name in this list (optional)', 'placeholder="' + esc(lbTitle({ ...l, name: '' })) + '"')}
+      ${inp(p + '.text', l.text, `Text (use ${vars})`, 'placeholder="' + esc(T.tpl) + '"')}
+      <div class="muted" style="margin:-4px 0 8px">Leave empty for the default. Example: <code>Top gifter: {name} ({amount})</code></div>
+      <div class="g2">${inp(p + '.emptyText', l.emptyText, "When there's nothing yet")}${sel(p + '.animate', l.animate, 'When it changes', [['fade', 'Fade in'], ['pop', 'Pop'], ['slide', 'Slide up'], ['none', 'No animation']])}</div>
+    </section>
+    <section class="card grow1"><h2>Look</h2>
+      <div class="g2">${sel(p + '.style.font', st.font, 'Font', [['Inter', 'Inter'], ['Segoe UI', 'Segoe UI'], ['Arial', 'Arial'], ['Verdana', 'Verdana'], ['Georgia', 'Georgia'], ['Impact', 'Impact'], ['Trebuchet MS', 'Trebuchet'], ['Courier New', 'Courier'], ['Comic Sans MS', 'Comic Sans']])}<label class="f">Size (${st.size}px)<input type="range" min="12" max="120" data-bind="${p}.style.size" data-live value="${st.size}"></label></div>
+      <div class="g4">${color('color', 'Text')}${color('outlineColor', 'Outline')}${color('bg', 'Background')}<span></span></div>
+      <div class="g2"><label class="f">Outline (${st.outline}px)<input type="range" min="0" max="8" data-bind="${p}.style.outline" data-live value="${st.outline}"></label><label class="f">Background (${Math.round(st.bgOpacity * 100)}%)<input type="range" min="0" max="1" step="0.05" data-bind="${p}.style.bgOpacity" data-live value="${st.bgOpacity}"></label>
+        <label class="f">Letter spacing<input type="range" min="-2" max="10" data-bind="${p}.style.spacing" data-live value="${st.spacing}"></label>${sel(p + '.style.align', st.align, 'Line up', [['left', 'Left'], ['center', 'Center'], ['right', 'Right']])}</div>
+      <div class="g2">${chk(p + '.style.bold', st.bold, 'Bold')}${chk(p + '.style.italic', st.italic, 'Italic')}${chk(p + '.style.upper', st.upper, 'ALL CAPS')}${chk(p + '.style.shadow', st.shadow, 'Shadow')}</div>
+    </section>
+  </div>`;
+}
 
 // ---------- Recent events widgets ----------
 const EV_KIND_LABELS = [['follow', 'Followers'], ['sub', 'Subs & resubs'], ['gift', 'Gifted subs'], ['bits', 'Bits'], ['raid', 'Raids & hosts'], ['redeem', 'Channel point redeems']];
@@ -728,6 +780,27 @@ Object.assign(App.actions, {
   alertTab(el) { App.pages.widgets.alertTab = el.dataset.t; App.rerender(); },
   widgetTab(el) { const P = App.pages.widgets; P.unmount(); P.tab = el.dataset.t; App.rerender(); },
   evSel(el) { App.pages.widgets.evSel = Number(el.dataset.i); App.rerender(); },
+  lbSel(el) { App.pages.widgets.lbSel = Number(el.dataset.i); App.rerender(); },
+  async lbAdd() {
+    const list = [...(App.S.labels || []), { id: uid(), type: 'latest-follower' }];
+    await App.save('labels', list); App.pages.widgets.lbSel = list.length - 1; api.emit('labels', { type: 'config' }); App.rerender();
+  },
+  async lbDup(el) {
+    const list = App.S.labels || [], src = list[Number(el.dataset.i)];
+    if (!src) return;
+    const copy = { ...JSON.parse(JSON.stringify(src)), id: uid(), name: src.name ? src.name + ' copy' : '' };
+    await App.save('labels', [...list, copy]); App.pages.widgets.lbSel = list.length; App.rerender();
+  },
+  async lbDel(el) {
+    const list = App.S.labels || [], i = Number(el.dataset.i);
+    if (!list[i] || !confirm(`Delete "${lbTitle(LabelsKit.normalize(list[i]))}"? Its OBS link will stop working.`)) return;
+    await App.save('labels', list.filter((_, j) => j !== i)); App.pages.widgets.lbSel = Math.max(0, i - 1);
+    api.emit('labels', { type: 'config' }); App.rerender();
+  },
+  lbTest(el) {
+    const k = el.dataset.k, u = App.tw.user.name;
+    api.emit('labels', { type: 'event', ev: { kind: k, user: u, amount: k === 'bits' ? 500 : k === 'raid' ? 25 : 5, months: 3, platform: 'twitch', time: Date.now(), test: true } });
+  },
   async evAdd(el) {
     const base = EV_PRESETS[el.dataset.k] || {};
     const w = { ...JSON.parse(JSON.stringify(base)), id: uid() };

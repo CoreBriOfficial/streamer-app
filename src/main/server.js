@@ -11,7 +11,7 @@ const TYPES = {
   '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4',
   '.mp4': 'video/mp4', '.webm': 'video/webm'
 };
-const OVERLAYS = { chat: 'chat.html', alerts: 'alerts.html', packs: 'packs.html', events: 'events.html' };
+const OVERLAYS = { chat: 'chat.html', alerts: 'alerts.html', packs: 'packs.html', events: 'events.html', labels: 'labels.html' };
 
 function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }) {
   const clients = new Map(); // channel -> Set(res)  (OBS sources)
@@ -49,6 +49,7 @@ function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }
     const ov = p.match(/^\/overlay\/([a-z]+)\/?$/);
     if (ov && OVERLAYS[ov[1]]) return serveFile(res, path.join(overlayDir, OVERLAYS[ov[1]]));
     if (p === '/overlay/common.js') return serveFile(res, path.join(overlayDir, 'common.js'));
+    if (p === '/overlay/labels-kit.js') return serveFile(res, path.join(overlayDir, 'labels-kit.js'));
     if (p === '/overlay/events-kit.js') return serveFile(res, path.join(overlayDir, 'events-kit.js'));
     const img = p.match(/^\/overlay\/img\/(twitch|kick)\.png$/);
     if (img) return serveFile(res, path.join(overlayDir, 'img', img[1] + '.png'));

@@ -19,7 +19,7 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   state.kick = { slug: 'testkick', name: 'TestKick', chatroomId: 555, channelId: 777 };
   const ov = createOverlayServer({
     overlayDir: path.join(__dirname, '..', 'src', 'overlays'), mediaDir: OUT,
-    getConfig: (n) => n === 'events' ? { widgets: state.eventWidgets, recent: state.recentEvents } : n === 'chat' ? { ...state.chatOverlay, kickOn: !!(state.kick && state.kick.slug) } : n === 'alerts' ? { ...state.alerts, masterVolume: 0.8 } : n === 'packs' ? { cards: state.packs.cards, cardsPerPack: 3, accent: '#3DD9C1' } : undefined
+    getConfig: (n) => n === 'labels' ? { labels: state.labels, log: (state.labelData || {}).log, totals: (state.labelData || {}).totals, streamStart: (state.labelData || {}).streamStart || 0, appStart: 0 } : n === 'events' ? { widgets: state.eventWidgets, recent: state.recentEvents } : n === 'chat' ? { ...state.chatOverlay, kickOn: !!(state.kick && state.kick.slug) } : n === 'alerts' ? { ...state.alerts, masterVolume: 0.8 } : n === 'packs' ? { cards: state.packs.cards, cardsPerPack: 3, accent: '#3DD9C1' } : undefined
   });
   await ov.listen(0);
   const port = ov.server.address().port;
@@ -274,6 +274,22 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   await page.screenshot({ path: path.join(OUT, '33-events-latest.png') });
   await page.evaluate(() => { document.getElementById('main').scrollTop = 520; });
   await page.screenshot({ path: path.join(OUT, '34-events-options.png') });
+  // Labels
+  await page.click('[data-act="widgetTab"][data-t="labels"]'); await page.waitForTimeout(300);
+  check(await page.locator('[data-act="lbSel"]').count() === 3, 'three starter labels');
+  check(await page.locator('tr[data-act="lbSel"]:has-text("Latest follower") td:has-text("KickFan")').count() === 1, 'latest follower label value');
+  await page.click('[data-act="lbAdd"]'); await page.waitForTimeout(300);
+  await page.selectOption('[data-bind="labels.3.type"]', 'top-cheerer'); await page.waitForTimeout(300);
+  await page.selectOption('[data-bind="labels.3.period"]', 'week'); await page.waitForTimeout(300);
+  await page.fill('[data-bind="labels.3.text"]', 'Top cheer this week: {name} ({amount} bits)'); await page.press('[data-bind="labels.3.text"]', 'Tab'); await page.waitForTimeout(300);
+  await page.fill('[data-bind="labels.3.style.size"]', '48').catch(() => {});
+  await page.evaluate(() => { const el = document.querySelector('[data-bind="labels.3.style.outline"]'); el.value = 3; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.waitForTimeout(800);
+  check(await page.frameLocator('#lbFrame').locator('#l:text("Top cheer this week: viewer_one (600 bits)")').count() === 1, 'top cheerer label in OBS preview');
+  await page.evaluate(() => { document.getElementById("main").scrollTop = 0; });
+  await page.screenshot({ path: path.join(OUT, "35-labels.png") });
+  await page.evaluate(() => { document.getElementById('main').scrollTop = 460; });
+  await page.screenshot({ path: path.join(OUT, '36-labels-options.png') });
   await page.click('[data-act="widgetTab"][data-t="alerts"]'); await page.waitForTimeout(300);
   await page.click('[data-act="wPreview"][data-k="alerts"]'); await page.waitForTimeout(300);
   await page.click('[data-act="alertTest"][data-k="raid"]');
