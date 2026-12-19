@@ -56,6 +56,7 @@ Keep the app open while you stream. Alerts, commands and overlays all run throug
 | **Channel points** | Create, edit, pause and delete rewards. Link a reward to an alert, a sound, a chat highlight or the Card Pack Opener. |
 | **Giveaways** | Pick a word for chat to type. Everyone who types it on Twitch or Kick is entered, one entry each. Click **Pick winner** for a random winner, and see what they say in chat after. |
 | **Widgets** | OBS links and a live preview for Alerts and Chat overlay. Set each alert's message, length, volume and colors, with a picture + sound or a video with its own sound. Kick can use your Twitch alerts or its own. |
+| **Widgets › Recent events** | On-screen lists of recent followers, subs, gifted subs, bits and raids. Show only the latest, a list, a rotating one or a scrolling ticker, with your own text, colors, fonts and animations. Each one is its own OBS source. |
 | **Discord** | Post automatically to Discord when you go live, with a ping, message, color and preview image. |
 | **Schedule** | Plan your week, make a schedule image, download it as a PNG or post it to Discord. |
 | **Settings** | Account, Kick connection, overlay port, volume, update check, and backup or restore your settings. |

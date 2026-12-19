@@ -73,6 +73,12 @@ const DEFAULTS = {
   migrations: {},
   settings: { overlayPort: 17800, onlyAlertWhenLive: false, masterVolume: 0.8 },
   emotes: { seventv: true, bttv: true, ffz: true },
+  // Recent events widgets (Widgets › Recent events). Each one is its own OBS source.
+  eventWidgets: [
+    { id: 'latest-follower', name: 'Latest follower', layout: 'single', label: 'Latest follower', kinds: { follow: true, sub: false, gift: false, bits: false, raid: false, redeem: false }, count: 1, transition: 'slide-up' },
+    { id: 'recent-ticker', name: 'Recent events ticker', layout: 'ticker', label: 'RECENT', kinds: { follow: true, sub: true, gift: true, bits: true, raid: true, redeem: false }, count: 10 }
+  ],
+  recentEvents: [],
   giveaway: { keyword: '!enter', who: 'everyone', announce: true, removeWinners: true, open: false, round: 1, entries: [], winners: [] },
   stats: { chatters: {} }
 };

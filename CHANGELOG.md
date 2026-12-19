@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-beta.9
+
+### Added
+- Recent events widgets in Widgets › Recent events: show recent followers, subs, gifted subs, bits, raids and redeems on stream, each widget as its own OBS source.
+- Four layouts: Latest only, List, Rotating and Scrolling ticker.
+- Animations: fade, slide left, slide right, slide up, slide down and pop; tickers scroll right to left or left to right at any speed.
+- Choose which events each widget shows, from Twitch, Kick or both, and how many.
+- Custom text for each event type, a title in front, the text between names, and the text shown before anything happens.
+- Look settings: font, size, text, name, title and background colors, background strength, roundness, padding, spacing, alignment, bold names, all caps, text shadow and Twitch / Kick logos.
+- Starter widgets: Latest follower and a Recent events ticker, plus one-click Latest sub, Latest gifter, List and Rotating widgets.
+- Test buttons and a live preview with sample names.
+- Recent events are kept when you close the app.
+
 ## 0.1.0-beta.8
 
 ### Added

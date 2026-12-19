@@ -359,7 +359,16 @@ const App = {
     if (ev.kind === 'bits') this.session.bits += ev.amount || 0;
     if (ev.kind === 'redeem') { this.session.redeems++; this.handleRedeem(ev); }
     else this.fireAlert(ev);
+    this.recordRecent(ev);
     this.call('onEvent', ev);
+  },
+
+  // Keeps the last 100 events for the Recent events widgets, across restarts.
+  recordRecent(ev) {
+    if (!['follow', 'sub', 'resub', 'gift', 'bits', 'raid', 'redeem'].includes(ev.kind)) return;
+    const r = { kind: ev.kind, user: ev.user, amount: ev.amount, months: ev.months, reward: ev.reward, platform: ev.platform || 'twitch', time: ev.time };
+    this.save('recentEvents', [r, ...(this.S.recentEvents || [])].slice(0, 100));
+    api.emit('events', { type: 'event', ev: r });
   },
 
   // Kick alerts use their own settings when "Use different alerts for Kick" is on, otherwise the Twitch ones.

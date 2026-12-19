@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Recent events</title>
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  #w { --size: 28px; font-size: var(--size); color: var(--color); font-family: var(--font), Inter, "Segoe UI", sans-serif; line-height: 1.25; box-sizing: border-box; position: relative; }
+  #w.boxed { background: var(--bg); border-radius: var(--radius); padding: var(--pad) calc(var(--pad) * 1.4); }
+  #w.bold .name { font-weight: 800; }
+  #w.upper { text-transform: uppercase; }
+  #w.shadow { text-shadow: 0 2px 6px rgba(0,0,0,.6); }
+  #w .name { color: var(--name); }
+  #w .label { color: var(--label); font-weight: 800; margin-right: .5em; white-space: nowrap; }
+  #w .empty { opacity: .6; }
+  img.pf { width: .95em; height: .95em; vertical-align: -.12em; margin-right: .35em; border-radius: .2em; }
+  .row { display: flex; align-items: center; min-width: 0; }
+  .item { white-space: nowrap; }
+
+  /* single + rotate: one item at a time in a slot that clips the transition */
+  .slot { position: relative; overflow: hidden; flex: 1; min-width: 0; height: 1.3em; }
+  .slot .item { position: absolute; inset: 0; display: flex; align-items: center; }
+  .align-center .slot .item { justify-content: center; } .align-right .slot .item { justify-content: flex-end; }
+  .in-fade { animation: inFade .6s both; } .out-fade { animation: outFade .5s both; }
+  .in-slide-left { animation: inR .6s cubic-bezier(.2,.9,.3,1) both; } .out-slide-left { animation: outL .5s ease-in both; }
+  .in-slide-right { animation: inL .6s cubic-bezier(.2,.9,.3,1) both; } .out-slide-right { animation: outR .5s ease-in both; }
+  .in-slide-up { animation: inB .6s cubic-bezier(.2,.9,.3,1) both; } .out-slide-up { animation: outT .5s ease-in both; }
+  .in-slide-down { animation: inT .6s cubic-bezier(.2,.9,.3,1) both; } .out-slide-down { animation: outB .5s ease-in both; }
+  .in-pop { animation: inPop .5s cubic-bezier(.3,1.6,.6,1) both; } .out-pop { animation: outFade .3s both; }
+  @keyframes inFade { from { opacity: 0; } } @keyframes outFade { to { opacity: 0; } }
+  @keyframes inR { from { transform: translateX(100%); opacity: 0; } } @keyframes outL { to { transform: translateX(-100%); opacity: 0; } }
+  @keyframes inL { from { transform: translateX(-100%); opacity: 0; } } @keyframes outR { to { transform: translateX(100%); opacity: 0; } }
+  @keyframes inB { from { transform: translateY(100%); opacity: 0; } } @keyframes outT { to { transform: translateY(-100%); opacity: 0; } }
+  @keyframes inT { from { transform: translateY(-100%); opacity: 0; } } @keyframes outB { to { transform: translateY(100%); opacity: 0; } }
+  @keyframes inPop { from { transform: scale(.5); opacity: 0; } }
+
+  /* list */
+  .list { display: flex; flex-direction: column; gap: calc(var(--gap) * .3); }
+  .align-center .list { align-items: center; } .align-right .list { align-items: flex-end; }
+  .list .label { margin-bottom: .15em; }
+
+  /* ticker */
+  .ticker { overflow: hidden; flex: 1; min-width: 0; -webkit-mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent); mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent); }
+  .track { display: inline-flex; white-space: nowrap; will-change: transform; }
+  .track .item { padding-right: var(--gap); }
+  .track .sep { padding-right: var(--gap); opacity: .55; }
+  @keyframes tickLeft { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+  @keyframes tickRight { from { transform: translateX(-50%); } to { transform: translateX(0); } }
+  @media (prefers-reduced-motion: reduce) { .track { animation: none !important; } }
+</style>
+</head>
+<body>
+<div id="w"></div>
+<script src="/overlay/common.js"></script>
+<script src="/overlay/events-kit.js"></script>
+<script>
+(async function () {
+  const root = document.getElementById('w');
+  const id = OV.params.get('w');
+  const preview = OV.params.get('preview') === '1';
+  const SAMPLE = [
+    { kind: 'follow', user: 'nightowl', platform: 'twitch' }, { kind: 'sub', user: 'pixelpal', platform: 'twitch' },
+    { kind: 'gift', user: 'KickGifter', amount: 5, platform: 'kick' }, { kind: 'bits', user: 'viewer_one', amount: 500, platform: 'twitch' },
+    { kind: 'follow', user: 'KickFan', platform: 'kick' }, { kind: 'resub', user: 'cardfan', months: 14, platform: 'twitch' },
+    { kind: 'raid', user: 'StreamFriend', amount: 42, platform: 'twitch' }, { kind: 'follow', user: 'newbie42', platform: 'twitch' },
+    { kind: 'redeem', user: 'lurker_lu', reward: 'Hydrate!', platform: 'twitch' }
+  ];
+  let w = EventsKit.normalize({}), recent = [], timer = null, idx = 0, shownKey = '';
+
+  async function load() {
+    const cfg = await OV.config('events');
+    w = EventsKit.normalize((cfg.widgets || []).find(x => x.id === id) || (cfg.widgets || [])[0]);
+    recent = cfg.recent || [];
+    draw(true);
+  }
+
+  function items() {
+    const real = EventsKit.pick(recent, w);
+    return real.length || !preview ? real : EventsKit.pick(SAMPLE, w);
+  }
+  const logo = (e) => w.style.logos ? `<img class="pf" src="/overlay/img/${e.platform === 'kick' ? 'kick' : 'twitch'}.png" alt="">` : '';
+  const html = (e) => `${logo(e)}${EventsKit.format(e, w)}`;
+  const key = (e) => e ? [e.kind, e.user, e.time || '', e.amount || ''].join('|') : '';
+
+  function applyStyle() {
+    const s = w.style, r = root.style;
+    r.setProperty('--size', (Number(s.size) || 28) + 'px'); r.setProperty('--color', s.color); r.setProperty('--name', s.nameColor); r.setProperty('--label', s.labelColor);
+    r.setProperty('--font', `"${s.font}"`); r.setProperty('--bg', OV.rgba(s.bg, Number(s.bgOpacity))); r.setProperty('--radius', (Number(s.radius) || 0) + 'px');
+    r.setProperty('--pad', (Number(s.padding) || 0) + 'px'); r.setProperty('--gap', (Number(s.gap) || 0) + 'px');
+    root.className = ['layout-' + w.layout, 'align-' + s.align, Number(s.bgOpacity) > 0 ? 'boxed' : '', s.bold ? 'bold' : '', s.upper ? 'upper' : '', s.shadow ? 'shadow' : ''].join(' ');
+    root.style.textAlign = s.align;
+    root.style.display = w.layout === 'list' ? 'inline-block' : 'block';
+    root.style.width = w.layout === 'list' ? '' : '100%';
+  }
+  const label = () => w.label ? `<span class="label">${OV.esc(w.label)}</span>` : '';
+
+  // Swaps what's in the slot with the chosen in/out animation.
+  function swap(slot, inner) {
+    const t = w.transition || 'fade';
+    const old = slot.querySelector('.item:not(.leaving)');
+    if (old && t !== 'none') { old.classList.add('leaving', 'out-' + t); setTimeout(() => old.remove(), 520); } else if (old) old.remove();
+    const el = document.createElement('div');
+    el.className = 'item' + (t !== 'none' ? ' in-' + t : '');
+    el.innerHTML = inner;
+    slot.appendChild(el);
+  }
+
+  function draw(full) {
+    clearInterval(timer); timer = null;
+    applyStyle();
+    const list = items();
+    const empty = `<span class="empty">${OV.esc(w.emptyText)}</span>`;
+    if (w.layout === 'list') {
+      const rows = (w.newestOnTop ? list : list.slice().reverse()).map((e, i) => `<div class="item${i === 0 && w.newestOnTop && !full ? ' in-' + (w.transition === 'none' ? 'fade' : w.transition) : ''}">${html(e)}</div>`).join('');
+      root.innerHTML = `<div class="list">${label()}${rows || empty}</div>`;
+      return;
+    }
+    if (w.layout === 'ticker') {
+      const parts = list.map(e => `<span class="item">${html(e)}</span>`);
+      const sep = w.separator ? `<span class="sep">${OV.esc(w.separator)}</span>` : '';
+      const seq = parts.length ? parts.join(sep) + sep : `<span class="item">${empty}</span>`;
+      root.innerHTML = `<div class="row">${label()}<div class="ticker"><div class="track">${seq}${seq}</div></div></div>`;
+      const track = root.querySelector('.track');
+      requestAnimationFrame(() => {
+        const half = track.scrollWidth / 2, box = root.querySelector('.ticker').clientWidth;
+        // Repeat the items until one half is wider than the box, so the loop never shows a gap.
+        if (half > 0 && half < box) { const times = Math.ceil(box / half); track.innerHTML = (seq.repeat(times)) + (seq.repeat(times)); }
+        const dist = track.scrollWidth / 2;
+        const secs = Math.max(4, dist / Math.max(10, Number(w.speed) || 80));
+        track.style.animation = `${w.direction === 'right' ? 'tickRight' : 'tickLeft'} ${secs}s linear infinite`;
+      });
+      return;
+    }
+    // single (latest only) and rotate (cycles through the list)
+    root.innerHTML = `<div class="row">${label()}<div class="slot"></div></div>`;
+    const slot = root.querySelector('.slot');
+    if (!list.length) { swap(slot, empty); return; }
+    if (w.layout === 'single') { shownKey = key(list[0]); swap(slot, html(list[0])); return; }
+    idx = 0; swap(slot, html(list[0]));
+    timer = setInterval(() => { const l = items(); if (!l.length) return; idx = (idx + 1) % l.length; swap(slot, html(l[idx])); }, Math.max(2, Number(w.every) || 5) * 1000);
+  }
+
+  function onNew(ev) {
+    recent.unshift(ev); recent = recent.slice(0, 100);
+    if (!EventsKit.pick([ev], w).length) return;
+    const slot = root.querySelector('.slot');
+    if (w.layout === 'single' && slot) { swap(slot, html(ev)); return; }
+    if (w.layout === 'rotate' && slot) { idx = 0; swap(slot, html(ev)); clearInterval(timer); timer = setInterval(() => { const l = items(); if (!l.length) return; idx = (idx + 1) % l.length; swap(slot, html(l[idx])); }, Math.max(2, Number(w.every) || 5) * 1000); return; }
+    draw(false);
+  }
+
+  await load();
+  OV.listen('events', (d) => {
+    if (d.type === 'config') return load();
+    if (d.type === 'event' && d.ev) onNew(d.ev);
+  });
+})();
+</script>
+</body>
+</html>

@@ -45,6 +45,7 @@ async function startOverlayServer() {
     overlayDir: path.join(__dirname, '..', 'overlays'),
     mediaDir: mediaDir(),
     getConfig: (name) => {
+      if (name === 'events') return { widgets: store.get('eventWidgets'), recent: store.get('recentEvents') };
       if (name === 'chat') return { ...store.get('chatOverlay'), kickOn: !!store.get('kick.slug') };
       if (name === 'alerts') return { ...store.get('alerts'), masterVolume: store.get('settings.masterVolume') };
       if (name === 'packs') { const p = store.get('packs'); return { cards: p.cards, cardsPerPack: p.cardsPerPack, accent: store.get('alerts.style.accent') }; }

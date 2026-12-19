@@ -1,5 +1,5 @@
 'use strict';
-/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit, GiveawayKit, PF_ICON, EmoteKit */
+/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit, GiveawayKit, PF_ICON, EmoteKit, EventsKit */
 
 const chk = (bind, on, label) => `<label class="chk"><input type="checkbox" data-bind="${bind}" ${on ? 'checked' : ''}>${label}</label>`;
 const inp = (bind, val, label, extra = '') => `<label class="f">${label}<input class="i" data-bind="${bind}" value="${esc(val)}" ${extra}></label>`;
@@ -493,7 +493,7 @@ const proLocked = (what) => `<section class="card gold"><h2 class="warn">${what}
 
 // ====================== WIDGETS (free) ======================
 App.pages.widgets = {
-  preview: 'alerts', previewSound: false, alertTab: 'twitch', linkPlat: { alerts: 'both', chat: 'both' },
+  preview: 'alerts', previewSound: false, alertTab: 'twitch', linkPlat: { alerts: 'both', chat: 'both' }, tab: 'alerts', evSel: 0,
   linkFor(k) { const u = App.overlayUrl(k), p = this.linkPlat[k]; return u && p !== 'both' ? `${u}?platform=${p}` : u; },
   render() {
     const A = App.S.alerts, v = App.overlay.viewers || {};
@@ -506,8 +506,10 @@ App.pages.widgets = {
         ${K.separate ? alertRows('alerts.kick', K, KICK_ALERT_TYPES, 'kick') + lookRow('alerts.kick.style', K.style || {})
           : '<div class="empty">Kick follows, subs, gifts and hosts use your Twitch alerts. Turn this on to give Kick its own messages, pictures, videos, sounds and colors.</div>'}`;
     } else editor = alertRows('alerts', A, ALERT_TYPES, 'twitch') + lookRow('alerts.style', A.style);
+    const pageTabs = `<div class="chips page-tabs">${[['alerts', 'Alerts & chat'], ['events', 'Recent events']].map(([t, l]) => `<button class="chip ${this.tab === t ? 'on' : ''}" data-act="widgetTab" data-t="${t}">${l}</button>`).join('')}</div>`;
+    if (this.tab === 'events') return `<div class="head"><div><h1>Widgets</h1><div class="sub">Show who followed, subbed and gifted lately. Each one is its own OBS source.</div></div></div>${pageTabs}${eventsTab(this)}`;
     return `<div class="head"><div><h1>Widgets</h1><div class="sub">Each widget has its own OBS link. Add it in OBS as a Browser Source sized 1920 × 1080.</div></div>
-      <button class="btn" data-act="refreshViewers">Check OBS connections</button></div>
+      <button class="btn" data-act="refreshViewers">Check OBS connections</button></div>${pageTabs}
     <section class="card"><h2>Your OBS links</h2>
       ${[['alerts', 'Alerts', 'Follows, subs, raids, bits and redeems'], ['chat', 'Chat overlay', 'Style it on the Chat overlay page']].map(([k, l, d]) => `<div class="item" style="flex-wrap:wrap"><div class="grow"><b>${l}</b><div class="muted">${d} · ${v[k] ? `<span class="ok">open in ${v[k]} OBS source${v[k] > 1 ? 's' : ''}</span>` : 'not open in OBS yet'}</div></div>${platChips(k)}<code class="small muted">${esc(this.linkFor(k))}</code>${copyBtn(this.linkFor(k))}</div>`).join('')}
       <div class="muted">Pick <b>Twitch</b> or <b>Kick</b> to get a link that only shows that platform, so you can put them in separate OBS sources. Looking for the Card Pack Opener? It's under <a href="#" data-page="pro-widgets">Pro › Widgets</a>.</div></section>
@@ -515,14 +517,78 @@ App.pages.widgets = {
     <section class="card"><div class="card-head"><h2>Alerts</h2><div class="muted">Use {user}, {amount}, {months}, {reward}</div></div>
       ${tabs}${editor}</section>`;
   },
-  mount(main) { api.overlayInfo().then(i => { App.overlay = i; }); Preview.mount(this, main); },
-  unmount() { Preview.unmount(this); },
-  onResize() { Preview.fit(); },
+  mount(main) { api.overlayInfo().then(i => { App.overlay = i; }); if (this.tab === 'alerts') Preview.mount(this, main); },
+  unmount() { if (this.tab === 'alerts') Preview.unmount(this); },
+  onResize() { if (this.tab === 'alerts') Preview.fit(); },
   onBind(key, v, type) {
     if (key.startsWith('alerts.')) api.emit('alerts', { type: 'config' });
+    if (key.startsWith('eventWidgets.')) { api.emit('events', { type: 'config' }); if (type === 'change' && /\.(layout|kinds|platform|name)/.test(key)) App.rerender(); }
     if (type === 'change' && /enabled|separate/.test(key)) App.rerender();
   }
 };
+
+// ---------- Recent events widgets ----------
+const EV_KIND_LABELS = [['follow', 'Followers'], ['sub', 'Subs & resubs'], ['gift', 'Gifted subs'], ['bits', 'Bits'], ['raid', 'Raids & hosts'], ['redeem', 'Channel point redeems']];
+const EV_PRESETS = {
+  follower: { name: 'Latest follower', layout: 'single', label: 'Latest follower', kinds: { follow: true, sub: false, gift: false, bits: false, raid: false, redeem: false }, count: 1, transition: 'slide-up' },
+  sub: { name: 'Latest sub', layout: 'single', label: 'Latest sub', kinds: { follow: false, sub: true, gift: false, bits: false, raid: false, redeem: false }, count: 1, transition: 'pop' },
+  gifter: { name: 'Latest gifter', layout: 'single', label: 'Latest gifter', kinds: { follow: false, sub: false, gift: true, bits: false, raid: false, redeem: false }, count: 1, transition: 'pop' },
+  ticker: { name: 'Recent events ticker', layout: 'ticker', label: 'RECENT', count: 10 },
+  list: { name: 'Recent followers list', layout: 'list', label: 'Recent followers', kinds: { follow: true, sub: false, gift: false, bits: false, raid: false, redeem: false }, count: 5, style: { bgOpacity: 0.6, size: 24 } },
+  rotate: { name: 'Rotating recent events', layout: 'rotate', label: 'Thank you', count: 8, transition: 'slide-left', every: 4 }
+};
+const EV_SIZES = { single: '600 × 70', rotate: '700 × 70', ticker: '1920 × 70', list: '450 × 400' };
+function evUrl(w, preview) { const u = App.overlayUrl('events'); return u ? `${u}?w=${encodeURIComponent(w.id)}${preview ? '&preview=1' : ''}` : ''; }
+function eventsTab(page) {
+  const list = App.S.eventWidgets || [];
+  const adds = `<div class="chips"><span class="muted" style="align-self:center">Add:</span>${[['follower', 'Latest follower'], ['sub', 'Latest sub'], ['gifter', 'Latest gifter'], ['ticker', 'Scrolling ticker'], ['list', 'List'], ['rotate', 'Rotating']].map(([k, l]) => `<button class="chip" data-act="evAdd" data-k="${k}">+ ${l}</button>`).join('')}</div>`;
+  if (!list.length) return `<section class="card">${adds}<div class="empty">No recent events widgets yet. Pick one to add above.</div></section>`;
+  const i = Math.min(page.evSel, list.length - 1), w = EventsKit.normalize(list[i]), p = `eventWidgets.${i}`, st = w.style;
+  const pick = `<div class="chips">${list.map((x, j) => `<button class="chip ${j === i ? 'on' : ''}" data-act="evSel" data-i="${j}">${esc(x.name || 'Widget')}</button>`).join('')}</div>`;
+  const seg = (key, val, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button class="${String(val) === String(v) ? 'on' : ''}" data-act="evSet" data-p="${p}.${key}" data-v="${v}">${l}</button>`).join('')}</div>`;
+  const trans = [['fade', 'Fade'], ['slide-left', 'Slide to the left'], ['slide-right', 'Slide to the right'], ['slide-up', 'Slide up'], ['slide-down', 'Slide down'], ['pop', 'Pop'], ['none', 'No animation']];
+  const layoutOpts = {
+    single: `<div class="muted">Shows only the newest one. When something new happens it animates in.</div>${sel(p + '.transition', w.transition, 'Animation', trans)}`,
+    rotate: `<div class="muted">Shows one at a time and moves to the next on a timer.</div><div class="g2">${sel(p + '.transition', w.transition, 'Animation', trans)}<label class="f">Next one every (seconds)<input class="i" type="number" min="2" max="60" data-bind="${p}.every" value="${w.every}"></label></div>`,
+    ticker: `<div class="muted">Scrolls across like a news ticker.</div><div class="g2">${sel(p + '.direction', w.direction, 'Direction', [['left', 'Right to left ←'], ['right', 'Left to right →']])}<label class="f">Speed (${w.speed})<input type="range" min="20" max="300" step="5" data-bind="${p}.speed" data-live value="${w.speed}"></label></div>`,
+    list: `<div class="muted">A list, one per line. New ones animate in.</div><div class="g2">${sel(p + '.newestOnTop', String(w.newestOnTop), 'Newest', [['true', 'On top'], ['false', 'At the bottom']])}${sel(p + '.transition', w.transition, 'New one animation', trans.filter(t => t[0] !== 'none'))}</div>`
+  }[w.layout] || '';
+  const fmtKinds = EV_KIND_LABELS.filter(([k]) => w.kinds[k]).flatMap(([k, l]) => k === 'sub' ? [['sub', 'New sub'], ['resub', 'Resub']] : [[k, l]]);
+  const color = (k, l) => `<label class="f">${l}<input type="color" data-bind="${p}.style.${k}" value="${esc(st[k])}"></label>`;
+  return `<section class="card">${adds}${pick}</section>
+  <section class="card"><div class="card-head"><h2>${esc(w.name)}</h2><div class="btns"><button class="btn sm" data-act="evDup" data-i="${i}">Duplicate</button><button class="btn sm danger" data-act="evDel" data-i="${i}">Delete</button></div></div>
+    <div class="ev-stage ev-${w.layout}"><iframe id="evFrame" title="Widget preview" src="${esc(evUrl(w, true))}"></iframe></div>
+    <div class="item" style="flex-wrap:wrap;margin-top:10px"><div class="grow"><b>OBS link</b><div class="muted">Browser Source, about ${EV_SIZES[w.layout] || '800 × 100'}. Before anything happens, the preview shows sample names.</div></div><code class="small muted">${esc(evUrl(w))}</code>${copyBtn(evUrl(w))}</div>
+    <div class="btns" style="margin-top:8px"><span class="muted">Test:</span>${[['follow', 'Follow'], ['sub', 'Sub'], ['gift', 'Gift'], ['bits', 'Bits'], ['raid', 'Raid']].map(([k, l]) => `<button class="btn sm fill" data-act="evTest" data-k="${k}">${l}</button>`).join('')}<button class="btn sm" data-act="evClear" style="margin-left:auto">Clear recent events</button></div>
+  </section>
+  <div class="row">
+    <section class="card grow1"><h2>What to show</h2>
+      ${inp(p + '.name', w.name, 'Name')}
+      <div class="g2 ev-kinds">${EV_KIND_LABELS.map(([k, l]) => chk(`${p}.kinds.${k}`, w.kinds[k], l)).join('')}</div>
+      <div class="g2">${sel(p + '.platform', w.platform, 'From', [['both', 'Twitch and Kick'], ['twitch', 'Twitch only'], ['kick', 'Kick only']])}<label class="f">How many${w.layout === 'single' ? ' (latest only shows 1)' : ''}<input class="i" type="number" min="1" max="30" data-bind="${p}.count" value="${w.count}" ${w.layout === 'single' ? 'disabled' : ''}></label></div>
+    </section>
+    <section class="card grow1"><h2>Layout &amp; animation</h2>
+      ${seg('layout', w.layout, [['single', 'Latest only'], ['list', 'List'], ['rotate', 'Rotating'], ['ticker', 'Scrolling']])}
+      ${layoutOpts}
+    </section>
+  </div>
+  <div class="row">
+    <section class="card grow1"><h2>Text</h2>
+      <div class="g2">${inp(p + '.label', w.label, 'Title in front (optional)', 'placeholder="Latest follower"')}${inp(p + '.emptyText', w.emptyText, 'When there\'s nothing yet')}</div>
+      ${w.layout === 'ticker' ? inp(p + '.separator', w.separator, 'Between names', 'maxlength="6"') : ''}
+      <div class="muted" style="margin:4px 0">How each one reads. Use {user}, {amount}, {months}, {reward}.</div>
+      <div class="g2">${fmtKinds.map(([k, l]) => inp(`${p}.formats.${k}`, w.formats[k], l)).join('')}</div>
+    </section>
+    <section class="card grow1"><h2>Look</h2>
+      <div class="g2">${sel(p + '.style.font', st.font, 'Font', [['Inter', 'Inter'], ['Segoe UI', 'Segoe UI'], ['Arial', 'Arial'], ['Verdana', 'Verdana'], ['Georgia', 'Georgia'], ['Impact', 'Impact'], ['Comic Sans MS', 'Comic Sans']])}<label class="f">Size (${st.size}px)<input type="range" min="12" max="72" data-bind="${p}.style.size" data-live value="${st.size}"></label></div>
+      <div class="g4">${color('color', 'Text')}${color('nameColor', 'Names')}${color('labelColor', 'Title')}${color('bg', 'Background')}</div>
+      <div class="g2"><label class="f">Background (${Math.round(st.bgOpacity * 100)}%)<input type="range" min="0" max="1" step="0.05" data-bind="${p}.style.bgOpacity" data-live value="${st.bgOpacity}"></label><label class="f">Roundness<input type="range" min="0" max="40" data-bind="${p}.style.radius" data-live value="${st.radius}"></label>
+        <label class="f">Padding<input type="range" min="0" max="40" data-bind="${p}.style.padding" data-live value="${st.padding}"></label><label class="f">Spacing<input type="range" min="0" max="80" data-bind="${p}.style.gap" data-live value="${st.gap}"></label></div>
+      ${sel(p + '.style.align', st.align, 'Line up', [['left', 'Left'], ['center', 'Center'], ['right', 'Right']])}
+      <div class="g2">${chk(p + '.style.logos', st.logos, 'Twitch / Kick logos')}${chk(p + '.style.bold', st.bold, 'Bold names')}${chk(p + '.style.upper', st.upper, 'ALL CAPS')}${chk(p + '.style.shadow', st.shadow, 'Text shadow')}</div>
+    </section>
+  </div>`;
+}
 
 const KICK_ALERT_TYPES = [['follow', 'Follow'], ['sub', 'New sub'], ['resub', 'Resub'], ['gift', 'Gift subs'], ['raid', 'Host']];
 const fileLabel = (f, n = 16) => esc(String(f).replace(/^\w+_/, '').slice(0, n));
@@ -660,6 +726,32 @@ Object.assign(App.actions, {
   async alertMediaClear(el) { await App.save(`${el.dataset.p}.${el.dataset.what}`, ''); App.rerender(); },
   async alertMediaType(el) { await App.save(`${el.dataset.p}.mediaType`, el.dataset.t); App.rerender(); },
   alertTab(el) { App.pages.widgets.alertTab = el.dataset.t; App.rerender(); },
+  widgetTab(el) { const P = App.pages.widgets; P.unmount(); P.tab = el.dataset.t; App.rerender(); },
+  evSel(el) { App.pages.widgets.evSel = Number(el.dataset.i); App.rerender(); },
+  async evAdd(el) {
+    const base = EV_PRESETS[el.dataset.k] || {};
+    const w = { ...JSON.parse(JSON.stringify(base)), id: uid() };
+    const list = [...(App.S.eventWidgets || []), w];
+    await App.save('eventWidgets', list); App.pages.widgets.evSel = list.length - 1; App.rerender();
+  },
+  async evDup(el) {
+    const list = App.S.eventWidgets || [], src = list[Number(el.dataset.i)];
+    if (!src) return;
+    const copy = { ...JSON.parse(JSON.stringify(src)), id: uid(), name: (src.name || 'Widget') + ' copy' };
+    await App.save('eventWidgets', [...list, copy]); App.pages.widgets.evSel = list.length; App.rerender();
+  },
+  async evDel(el) {
+    const list = App.S.eventWidgets || [], i = Number(el.dataset.i);
+    if (!list[i] || !confirm(`Delete "${list[i].name}"? Its OBS link will stop working.`)) return;
+    await App.save('eventWidgets', list.filter((_, j) => j !== i)); App.pages.widgets.evSel = Math.max(0, i - 1);
+    api.emit('events', { type: 'config' }); App.rerender();
+  },
+  async evSet(el) { const v = el.dataset.v; await App.save(el.dataset.p, v === 'true' ? true : v === 'false' ? false : v); api.emit('events', { type: 'config' }); App.rerender(); },
+  evTest(el) {
+    const k = el.dataset.k, u = App.tw.user.name;
+    api.emit('events', { type: 'event', ev: { kind: k, user: u, amount: k === 'bits' ? 100 : k === 'raid' ? 25 : 5, months: 6, platform: 'twitch', time: Date.now(), test: true } });
+  },
+  async evClear() { if (!confirm('Clear the recent events list? Your widgets will show the "nothing yet" text until something new happens.')) return; await App.save('recentEvents', []); api.emit('events', { type: 'config' }); App.toast('Recent events cleared.'); },
   linkPlat(el) { App.pages.widgets.linkPlat[el.dataset.k] = el.dataset.v; App.rerender(); },
   async alertSound(el) { const r = await api.pickMedia('sound'); if (!r) return; if (r.error) return App.toast(r.error, true); await App.save(`alerts.${el.dataset.k}.sound`, r.name); App.rerender(); },
   async alertSoundClear(el) { await App.save(`alerts.${el.dataset.k}.sound`, ''); App.rerender(); },

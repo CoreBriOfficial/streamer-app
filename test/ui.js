@@ -19,7 +19,7 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   state.kick = { slug: 'testkick', name: 'TestKick', chatroomId: 555, channelId: 777 };
   const ov = createOverlayServer({
     overlayDir: path.join(__dirname, '..', 'src', 'overlays'), mediaDir: OUT,
-    getConfig: (n) => n === 'chat' ? { ...state.chatOverlay, kickOn: !!(state.kick && state.kick.slug) } : n === 'alerts' ? { ...state.alerts, masterVolume: 0.8 } : n === 'packs' ? { cards: state.packs.cards, cardsPerPack: 3, accent: '#3DD9C1' } : undefined
+    getConfig: (n) => n === 'events' ? { widgets: state.eventWidgets, recent: state.recentEvents } : n === 'chat' ? { ...state.chatOverlay, kickOn: !!(state.kick && state.kick.slug) } : n === 'alerts' ? { ...state.alerts, masterVolume: 0.8 } : n === 'packs' ? { cards: state.packs.cards, cardsPerPack: 3, accent: '#3DD9C1' } : undefined
   });
   await ov.listen(0);
   const port = ov.server.address().port;
@@ -253,6 +253,28 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   check(await page.locator('[data-act="copy"][data-text$="/overlay/alerts?platform=kick"]').count() === 1, 'kick-only alerts link');
   await page.evaluate(() => { document.getElementById('main').scrollTop = 0; });
   await page.screenshot({ path: path.join(OUT, '30-obs-links.png') });
+  // Recent events widgets
+  await page.click('[data-act="widgetTab"][data-t="events"]'); await page.waitForTimeout(300);
+  check(await page.locator('[data-act="evSel"]').count() === 2, 'two starter recent-events widgets');
+  await page.evaluate(() => {
+    for (const ev of [{ kind: 'follow', user: 'nightowl' }, { kind: 'sub', user: 'pixelpal' }, { kind: 'gift', user: 'KickGifter', amount: 5, platform: 'kick' }, { kind: 'bits', user: 'viewer_one', amount: 500 }, { kind: 'follow', user: 'KickFan', platform: 'kick' }, { kind: 'raid', user: 'StreamFriend', amount: 42 }]) App.onEvent(ev);
+  });
+  await page.waitForTimeout(300);
+  check(await page.evaluate(() => App.S.recentEvents.length) >= 6 && await page.evaluate(() => App.S.recentEvents[0].user) === 'StreamFriend', 'recent events saved, newest first');
+  await page.click('[data-act="evSel"][data-i="1"]'); await page.waitForTimeout(1500);
+  check(await page.frameLocator('#evFrame').locator('.track .item').count() >= 6, 'ticker shows recent events');
+  await page.evaluate(() => { document.getElementById('main').scrollTop = 0; });
+  await page.screenshot({ path: path.join(OUT, '31-events-ticker.png') });
+  await page.click('[data-act="evAdd"][data-k="list"]'); await page.waitForTimeout(1200);
+  check(await page.frameLocator('#evFrame').locator('.list .item:has-text("KickFan")').count() === 1 && await page.frameLocator('#evFrame').locator('.list .item:has-text("StreamFriend")').count() === 0, 'follower list shows follows only');
+  await page.screenshot({ path: path.join(OUT, '32-events-list.png') });
+  await page.click('[data-act="evSel"][data-i="0"]'); await page.waitForTimeout(800);
+  await page.click('[data-act="evTest"][data-k="follow"]'); await page.waitForTimeout(700);
+  check(await page.frameLocator('#evFrame').locator('.slot .item:not(.leaving) .name:text("TestStreamer")').count() === 1, 'latest follower updates live');
+  await page.screenshot({ path: path.join(OUT, '33-events-latest.png') });
+  await page.evaluate(() => { document.getElementById('main').scrollTop = 520; });
+  await page.screenshot({ path: path.join(OUT, '34-events-options.png') });
+  await page.click('[data-act="widgetTab"][data-t="alerts"]'); await page.waitForTimeout(300);
   await page.click('[data-act="wPreview"][data-k="alerts"]'); await page.waitForTimeout(300);
   await page.click('[data-act="alertTest"][data-k="raid"]');
   // Pro section

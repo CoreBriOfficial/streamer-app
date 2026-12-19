@@ -13,6 +13,7 @@ const { Bot, openPack, formatDuration } = require('../src/renderer/bot');
 const Kick = require('../src/renderer/kick');
 const GA = require('../src/renderer/giveaway');
 const EK = require('../src/renderer/emotes');
+const EV = require('../src/overlays/events-kit');
 
 let passed = 0;
 const tests = [];
@@ -219,6 +220,23 @@ test('7TV, BTTV and FFZ emotes load and replace words', async () => {
   assert(!off.map.has('catJAM') && off.map.has('LUL'), 'services can be turned off');
   const broken = await EK.load('123', async () => { throw new Error('offline'); });
   assert.strictEqual(broken.map.size, 0, 'offline is fine');
+});
+
+test('recent events widgets pick and word events', () => {
+  const recent = [
+    { kind: 'follow', user: 'amy', platform: 'twitch' }, { kind: 'resub', user: 'bob', months: 7, platform: 'twitch' },
+    { kind: 'gift', user: 'cat', amount: 5, platform: 'kick' }, { kind: 'bits', user: 'dan', amount: 300, platform: 'twitch' },
+    { kind: 'follow', user: 'eve', platform: 'kick' }, { kind: 'redeem', user: 'fay', reward: 'Hydrate', platform: 'twitch' }
+  ];
+  const w = { kinds: { follow: true, sub: true, gift: false, bits: false, raid: false, redeem: false }, count: 5 };
+  assert.deepStrictEqual(EV.pick(recent, w).map(e => e.user), ['amy', 'bob', 'eve'], 'resubs count as subs');
+  assert.deepStrictEqual(EV.pick(recent, { ...w, platform: 'kick' }).map(e => e.user), ['eve']);
+  assert.deepStrictEqual(EV.pick(recent, { ...w, count: 1 }).map(e => e.user), ['amy']);
+  assert.strictEqual(EV.format(recent[1], {}), '<span class="name">bob</span> · 7 months');
+  assert.strictEqual(EV.format(recent[2], { formats: { gift: '{user} gifted {amount}!' } }), '<span class="name">cat</span> gifted 5!');
+  assert.strictEqual(EV.format({ kind: 'follow', user: '<b>x</b>' }, {}), '<span class="name">&lt;b&gt;x&lt;/b&gt;</span>', 'names are escaped');
+  assert.strictEqual(EV.normalize({ newestOnTop: 'false' }).newestOnTop, false);
+  assert.strictEqual(EV.normalize({ style: { size: 40 } }).style.color, '#FFFFFF', 'missing settings get defaults');
 });
 
 test('giveaway entries, rules and winner picks', () => {
