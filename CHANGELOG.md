@@ -1,6 +1,8 @@
 # Changelog
 
-## Next update (not released yet)
+## 0.1.0-beta.2
+
+- **One chat for Twitch and Kick.** Both chats share one window in the order messages arrive. Kick alerts join the same queue as Twitch alerts and play one after another.
 
 - **Chat fills the window.** The chat panels on Dashboard and Live now stretch to the bottom of the window and resize when you make the window bigger or smaller.
 - **Widget preview.** The Widgets page has a live 1920 × 1080 preview with tabs for Alerts, Chat overlay and Card Pack Opener, plus test buttons (Follow, Sub, Raid, Bits, Redeem, Open a pack, Chat message). Preview sounds are off by default so they don't play twice on stream.

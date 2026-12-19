@@ -1,7 +1,7 @@
 {
   "name": "streamer-app",
   "productName": "Streamer App",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "description": "All-in-one Twitch streaming companion: chat, commands, alerts, overlays, channel points, Discord and schedule.",
   "main": "src/main/main.js",
   "author": "[YOUR NAME]",
