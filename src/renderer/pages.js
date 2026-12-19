@@ -583,7 +583,7 @@ App.pages['pro-appearance'] = {
     const head = `<div class="head"><div><h1>Appearance <span class="tag pro">PRO</span></h1><div class="sub">Change the colors of the whole app: buttons, background, panels, menu and text.</div></div></div>`;
     if (!App.isPro()) return head + proLocked('Appearance');
     const ap = App.S.appearance || {};
-    const t = { ...(THEMES[ap.theme] || THEMES.midnight), ...(ap.custom || {}) };
+    const t = { ...(THEMES[ap.theme] || THEMES.hearth), ...(ap.custom || {}) };
     const readable = contrast(t.text, t.bg) >= 4.5 && contrast(t.soft, t.panel) >= 3;
     const colorField = (k, l) => `<label class="item" style="gap:10px"><input type="color" data-act-color="${k}" value="${esc(t[k])}">${l}</label>`;
     return head + proBanner() + `<div class="row">
@@ -598,8 +598,8 @@ App.pages['pro-appearance'] = {
     $$('[data-act-color]', main).forEach(inp => inp.addEventListener('input', async () => {
       const ap = App.S.appearance || {};
       const custom = { ...(ap.custom || {}), [inp.dataset.actColor]: inp.value };
-      if (inp.dataset.actColor === 'panel') custom.panel2 = mix(inp.value, custom.text || (THEMES[ap.theme] || THEMES.midnight).text, 0.06);
-      await App.save('appearance', { theme: ap.theme || 'midnight', custom });
+      if (inp.dataset.actColor === 'panel') custom.panel2 = mix(inp.value, custom.text || (THEMES[ap.theme] || THEMES.hearth).text, 0.06);
+      await App.save('appearance', { theme: ap.theme || 'hearth', custom });
       App.applyTheme();
     }));
     $$('[data-act-color]', main).forEach(inp => inp.addEventListener('change', () => App.rerender()));
@@ -738,7 +738,7 @@ Object.assign(App.actions, {
 App.pages.settings = {
   render() {
     const S = App.S, u = App.tw.user, up = App.update, ap = S.appearance || {};
-    const t = { ...(THEMES[ap.theme] || THEMES.midnight), ...(ap.custom || {}) };
+    const t = { ...(THEMES[ap.theme] || THEMES.hearth), ...(ap.custom || {}) };
     const readable = contrast(t.text, t.bg) >= 4.5 && contrast(t.soft, t.panel) >= 3;
     const colorField = (k, l) => `<label class="item" style="gap:10px"><input type="color" data-act-color="${k}" value="${esc(t[k])}">${l}</label>`;
     return `<div class="head"><div><h1>Settings</h1><div class="sub">Accounts, OBS, look and updates.</div></div></div>
@@ -792,7 +792,7 @@ App.pages.settings = {
 };
 Object.assign(App.actions, {
   async theme(el) { await App.save('appearance', { theme: el.dataset.t, custom: null }); App.applyTheme(); App.rerender(); },
-  async themeReset() { await App.save('appearance', { theme: 'midnight', custom: null }); App.applyTheme(); App.rerender(); },
+  async themeReset() { await App.save('appearance', { theme: 'hearth', custom: null }); App.applyTheme(); App.rerender(); },
   async applyPort() {
     const p = Number($('#portIn').value);
     if (!(p >= 1024 && p <= 65535)) return App.toast('Pick a port between 1024 and 65535.', true);

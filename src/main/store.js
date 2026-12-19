@@ -59,7 +59,8 @@ const DEFAULTS = {
       { day: 'Sun', on: false, time: '', what: '' }
     ]
   },
-  appearance: { theme: 'midnight', custom: null },
+  appearance: { theme: 'hearth', custom: null },
+  migrations: {},
   settings: { overlayPort: 17800, onlyAlertWhenLive: false, masterVolume: 0.8 },
   stats: { chatters: {} }
 };
@@ -83,6 +84,13 @@ class Store {
     this.timer = null;
     try {
       if (fs.existsSync(file)) this.data = deepMerge(structuredClone(DEFAULTS), JSON.parse(fs.readFileSync(file, 'utf8')));
+      // Hearth Live became the default look; move people still on the old default over once.
+      const ap = this.data.appearance || {};
+      if (!this.data.migrations.hearthTheme) {
+        if (ap.theme === 'midnight' && !ap.custom) ap.theme = 'hearth';
+        if (ap.theme === 'ember') ap.theme = 'hearth';
+        this.data.migrations.hearthTheme = true;
+      }
     } catch (e) {
       // Keep a copy of an unreadable file instead of losing it.
       try { fs.copyFileSync(file, file + '.broken-' + Date.now()); } catch (_) {}

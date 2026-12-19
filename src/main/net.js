@@ -70,7 +70,7 @@ function newerVersion(a, b) {
 
 async function checkForUpdate(repo, current) {
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return { available: false, reason: 'No update source set' };
-  const r = await request({ url: `https://api.github.com/repos/${repo}/releases?per_page=5`, headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'streamer-app' } });
+  const r = await request({ url: `https://api.github.com/repos/${repo}/releases?per_page=5`, headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'hearth-live' } });
   if (!r.ok || !Array.isArray(r.data)) return { available: false, reason: 'Could not reach the update server' };
   const rel = r.data.find(x => !x.draft);
   if (!rel) return { available: false };

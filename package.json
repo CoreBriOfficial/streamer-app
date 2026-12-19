@@ -1,7 +1,7 @@
 {
   "name": "streamer-app",
-  "productName": "Streamer App",
-  "version": "0.1.0-beta.6",
+  "productName": "Hearth Live",
+  "version": "0.1.0-beta.7",
   "description": "All-in-one Twitch streaming companion: chat, commands, alerts, overlays, channel points, Discord and schedule.",
   "main": "src/main/main.js",
   "author": "[YOUR NAME]",
@@ -18,17 +18,17 @@
   },
   "build": {
     "appId": "app.streamer.beta",
-    "productName": "Streamer App",
-    "artifactName": "Streamer-App-Setup-${version}.${ext}",
+    "productName": "Hearth Live",
+    "artifactName": "Hearth-Live-Setup-${version}.${ext}",
     "files": ["src/**/*", "package.json", "app.config.json"],
-    "directories": { "output": "dist" },
+    "directories": { "output": "dist", "buildResources": "build" },
     "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Streamer App"
+      "shortcutName": "Hearth Live"
     }
   }
 }

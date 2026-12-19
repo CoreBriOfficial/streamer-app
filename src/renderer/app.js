@@ -7,12 +7,17 @@ const fill = (tpl, vars) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => (v
 const uid = () => Math.random().toString(36).slice(2, 9);
 
 const THEMES = {
+  hearth: { label: 'Hearth', bg: '#13100E', side: '#100C0A', panel: '#1B1512', panel2: '#231B17', text: '#F5EDE6', soft: '#B5A79B', accent: '#FF7A3D', border: '#2D231E', border2: '#3A2E27', field: '#100C0A' },
   midnight: { label: 'Midnight', bg: '#0E0F13', side: '#14161C', panel: '#171920', panel2: '#1D1F28', text: '#ECEDEF', soft: '#A0A4AE', accent: '#3DD9C1', border: '#262934', border2: '#2F3240', field: '#0E0F13' },
   daylight: { label: 'Daylight', bg: '#F4F5F7', side: '#FFFFFF', panel: '#FFFFFF', panel2: '#F0F1F4', text: '#16181D', soft: '#5B6070', accent: '#2563EB', border: '#E2E4EA', border2: '#D4D7DF', field: '#FFFFFF' },
-  grape: { label: 'Grape', bg: '#120E19', side: '#181221', panel: '#1D1628', panel2: '#251C33', text: '#EEE9F5', soft: '#A99FBA', accent: '#C79BFF', border: '#2E2440', border2: '#3A2E50', field: '#120E19' },
-  ember: { label: 'Ember', bg: '#14100D', side: '#1A1511', panel: '#201A15', panel2: '#29211A', text: '#F3EDE6', soft: '#B3A797', accent: '#F5B544', border: '#352B22', border2: '#43372B', field: '#14100D' }
+  grape: { label: 'Grape', bg: '#120E19', side: '#181221', panel: '#1D1628', panel2: '#251C33', text: '#EEE9F5', soft: '#A99FBA', accent: '#C79BFF', border: '#2E2440', border2: '#3A2E50', field: '#120E19' }
 };
 
+function brandHtml(name) {
+  const words = String(name || 'Hearth Live').split(' ');
+  const last = words.length > 1 ? ' <span class="brand-accent">' + esc(words.pop()) + '</span>' : '';
+  return `<div class="brand"><img class="brand-logo" src="logo.svg" alt=""><span class="brand-name">${esc(words.join(' '))}${last}</span> <span class="tag beta">BETA</span></div>`;
+}
 function hexToRgb(h) { const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(h || ''); return m ? [1, 2, 3].map(i => parseInt(m[i], 16)) : [0, 0, 0]; }
 function luminance(h) { return hexToRgb(h).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); }
 function contrast(a, b) { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
@@ -72,7 +77,7 @@ const App = {
 
   applyTheme() {
     const ap = this.S.appearance || {};
-    const base = { ...(THEMES[ap.theme] || THEMES.midnight), ...(ap.custom || {}) };
+    const base = { ...(THEMES[ap.theme] || THEMES.hearth), ...(ap.custom || {}) };
     const r = document.documentElement.style;
     r.setProperty('--bg', base.bg); r.setProperty('--side', base.side); r.setProperty('--panel', base.panel);
     r.setProperty('--panel2', base.panel2); r.setProperty('--text', base.text); r.setProperty('--text2', mix(base.text, base.bg, 0.1));
@@ -80,7 +85,7 @@ const App = {
     r.setProperty('--border2', base.border2); r.setProperty('--field', base.field || base.bg);
     r.setProperty('--accent-soft', mix(base.panel, base.accent, 0.12)); r.setProperty('--accent-line', mix(base.panel, base.accent, 0.35));
     r.setProperty('--accent-light', luminance(base.bg) > 0.5 ? mix(base.accent, '#000000', 0.25) : mix(base.accent, '#ffffff', 0.35));
-    r.setProperty('--accent-text', contrast(base.accent, '#0B0B0B') > contrast(base.accent, '#FFFFFF') ? '#0B1F1B' : '#FFFFFF');
+    r.setProperty('--accent-text', contrast(base.accent, '#0B0B0B') > contrast(base.accent, '#FFFFFF') ? mix(base.accent, '#000000', 0.84) : '#FFFFFF');
     const light = luminance(base.bg) > 0.5;
     r.setProperty('--gold', light ? '#A86A00' : '#F5B544');
     r.setProperty('--gold-soft', mix(base.panel, '#F5B544', light ? 0.14 : 0.07)); r.setProperty('--gold-line', mix(base.panel, '#F5B544', 0.3));
@@ -112,7 +117,7 @@ const App = {
 
   renderSetup() {
     $('#root').innerHTML = `<div class="center"><div class="card onboard">
-      <div class="brand">${esc(this.cfg.appName)} <span class="tag beta">BETA</span></div>
+      ${brandHtml(this.cfg.appName)}
       <h1>One-time setup</h1>
       <div class="sub">The app needs a Twitch Client ID to talk to Twitch. It takes about two minutes and is free.</div>
       <ol class="ol">
@@ -130,7 +135,7 @@ const App = {
 
   renderLogin(errMsg) {
     $('#root').innerHTML = `<div class="center"><div class="card onboard">
-      <div class="brand">${esc(this.cfg.appName)} <span class="tag beta">BETA</span></div>
+      ${brandHtml(this.cfg.appName)}
       <h1>Log in with Twitch</h1>
       <div class="sub">You'll get a short code, then approve the app on Twitch. Chat, alerts, commands and channel points all use this login.</div>
       ${errMsg ? `<div class="bad small">${esc(errMsg)}</div>` : ''}
@@ -198,7 +203,7 @@ const App = {
   renderShell(keepMain) {
     const u = this.tw.user || {};
     const nav = `<nav class="side" aria-label="Main">
-      <div class="brand">${esc(this.cfg.appName)} <span class="tag beta">BETA</span></div>
+      ${brandHtml(this.cfg.appName)}
       ${this.NAV.map(([k, l]) => `<a href="#" data-page="${k}" class="${this.page === k ? 'on' : ''}">${l}${k === 'live' && this.tw.stream.live ? ' <span class="tag live">LIVE</span>' : ''}</a>`).join('')}
       <div class="pro-nav"><div class="pro-head"><span>PRO</span><span class="pro-free">${this.isPro() && this.cfg.betaUnlocksPro ? 'Free for testers' : this.isPro() ? '' : 'Locked'}</span></div>
       ${this.PRO_NAV.map(([k, l]) => `<a href="#" data-page="${k}" class="${this.page === k ? 'on' : ''}">${l}</a>`).join('')}</div>

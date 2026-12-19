@@ -22,8 +22,9 @@ const mediaDir = () => path.join(app.getPath('userData'), 'media');
 function createWindow() {
   win = new BrowserWindow({
     width: 1320, height: 860, minWidth: 980, minHeight: 640,
-    backgroundColor: '#0E0F13',
-    title: (config.appName || 'Streamer App') + ' Beta',
+    backgroundColor: '#13100E',
+    icon: path.join(__dirname, '..', 'renderer', 'icon.png'),
+    title: (config.appName || 'Hearth Live') + ' Beta',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
@@ -117,7 +118,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('data:export', async () => {
-    const r = await dialog.showSaveDialog(win, { defaultPath: 'streamer-app-settings.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
+    const r = await dialog.showSaveDialog(win, { defaultPath: 'hearth-live-settings.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
     if (r.canceled || !r.filePath) return false;
     const copy = JSON.parse(JSON.stringify(store.get()));
     delete copy.secrets; // never export login tokens
@@ -274,7 +275,19 @@ app.on('second-instance', () => {
   else if (app.isReady()) createWindow();
 });
 
+// The app used to be called "Streamer App". Bring testers' settings, login and media across once.
+function moveOldData() {
+  try {
+    const now = app.getPath('userData'), old = path.join(app.getPath('appData'), 'Streamer App');
+    if (old === now || fs.existsSync(path.join(now, 'settings.json')) || !fs.existsSync(path.join(old, 'settings.json'))) return;
+    fs.mkdirSync(now, { recursive: true });
+    for (const f of ['settings.json', 'Local State']) if (fs.existsSync(path.join(old, f))) fs.copyFileSync(path.join(old, f), path.join(now, f));
+    if (fs.existsSync(path.join(old, 'media'))) fs.cpSync(path.join(old, 'media'), path.join(now, 'media'), { recursive: true });
+  } catch (e) { console.error('Could not bring over old settings', e); }
+}
+
 app.whenReady().then(async () => {
+  moveOldData();
   store = new Store(path.join(app.getPath('userData'), 'settings.json'));
   registerIpc();
   await startOverlayServer();

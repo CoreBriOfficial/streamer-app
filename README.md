@@ -1,4 +1,4 @@
-# Streamer App (Beta)
+# Hearth Live (Beta)
 
 A free Windows app for Twitch streamers. Chat, a commands bot, alerts, a chat overlay, channel points, a card pack opener, Discord go-live posts and a schedule maker, all in one place. Everything runs on your own PC.
 
@@ -8,7 +8,7 @@ Kick chat and alerts are also supported (beta).
 
 ## Install
 
-1. Go to the [Releases page](https://github.com/CoreBriOfficial/streamer-app/releases) and download the newest `Streamer-App-Setup-….exe`.
+1. Go to the [Releases page](https://github.com/CoreBriOfficial/streamer-app/releases) and download the newest `Hearth-Live-Setup-….exe`.
 2. Run it.
 3. Windows may show **"Windows protected your PC"** because the beta isn't code-signed yet. Click **More info › Run anyway**.
 
@@ -65,7 +65,7 @@ Pro is free for all testers during the beta.
 |---|---|
 | **Pro › Widgets** | Card Pack Opener: viewers redeem channel points to open a pack of cards you design, with rarities, pictures and a top collectors list. |
 | **Pro › Chat overlay** | Extra chat styles (Neon, Glass, Retro) and your own custom CSS. |
-| **Pro › Appearance** | App themes and custom colors. |
+| **Pro › Appearance** | App themes (Hearth, Midnight, Daylight, Grape) and custom colors. |
 
 ---
 
@@ -73,7 +73,7 @@ Pro is free for all testers during the beta.
 
 - **Channel points** need Twitch Affiliate or Partner. Rewards created in the app can be edited and refunded from the app. Rewards made on Twitch can still trigger alerts and widgets.
 - **Overlay port** is 17800 by default. If another program uses it, change it in Settings and copy your OBS links again.
-- **Your settings** are saved in `%APPDATA%\Streamer App`. Your Twitch login is encrypted on your PC.
+- **Your settings** are saved in `%APPDATA%\Hearth Live`. Your Twitch login is encrypted on your PC.
 
 ## Report a bug
 

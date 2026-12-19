@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-beta.7
+
+### Added
+- Hearth Live logo in the app, taskbar and installer.
+- Hearth theme, now the default look.
+
+### Changed
+- App renamed from Streamer App to Hearth Live.
+- Settings, login and media carry over from Streamer App.
+- Midnight users move to the Hearth theme once; Midnight is still available.
+- Ember theme removed (replaced by Hearth).
+
 ## 0.1.0-beta.6
 
 ### Added

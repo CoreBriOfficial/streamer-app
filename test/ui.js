@@ -42,7 +42,7 @@ fs.mkdirSync(OUT, { recursive: true });
     window.api = {
       get: async (k) => structuredClone(getK(k)), set: async (k, v) => { setK(k, structuredClone(v)); window.__nodeSet(k, v); return true; },
       getSecret: async () => ({ access: 'tok', refresh: 'ref', expiresAt: Date.now() + 3600e3 }), setSecret: async () => true,
-      config: async () => ({ appName: 'Streamer App', version: '0.1.0-beta.1', twitchClientId: '', updateRepo: 'me/app', betaUnlocksPro: true }),
+      config: async () => ({ appName: 'Hearth Live', version: '0.1.0-beta.1', twitchClientId: '', updateRepo: 'me/app', betaUnlocksPro: true }),
       request: async ({ url, method = 'GET', body }) => {
         const u = new URL(url); const p = u.pathname;
         if (p.endsWith('/validate')) return ok({ login: 'teststreamer' });

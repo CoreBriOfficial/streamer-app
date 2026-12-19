@@ -34,7 +34,7 @@ function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }
     const p = url.pathname;
     if (req.method !== 'GET') return send(res, 405, 'text/plain', 'Method not allowed');
 
-    if (p === '/' ) return send(res, 200, 'text/plain', 'Streamer App overlay server is running.');
+    if (p === '/' ) return send(res, 200, 'text/plain', 'Hearth Live overlay server is running.');
 
     const ov = p.match(/^\/overlay\/([a-z]+)\/?$/);
     if (ov && OVERLAYS[ov[1]]) return serveFile(res, path.join(overlayDir, OVERLAYS[ov[1]]));
