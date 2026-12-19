@@ -16,7 +16,7 @@ const THEMES = {
 function brandHtml(name) {
   const words = String(name || 'Hearth Live').split(' ');
   const last = words.length > 1 ? ' <span class="brand-accent">' + esc(words.pop()) + '</span>' : '';
-  return `<div class="brand"><img class="brand-logo" src="logo.svg" alt=""><span class="brand-name">${esc(words.join(' '))}${last}</span> <span class="tag beta">BETA</span></div>`;
+  return `<div class="brand"><img class="brand-logo" src="logo.svg" alt=""><div class="brand-text"><div class="brand-row"><span class="brand-name">${esc(words.join(' '))}${last}</span> <span class="tag beta">BETA</span></div><div class="brand-by">Created by CoreBri</div></div></div>`;
 }
 function hexToRgb(h) { const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(h || ''); return m ? [1, 2, 3].map(i => parseInt(m[i], 16)) : [0, 0, 0]; }
 function luminance(h) { return hexToRgb(h).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); }

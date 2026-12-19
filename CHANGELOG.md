@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-beta.8
+
+### Added
+- "Created by CoreBri" under the Hearth Live name.
+
 ## 0.1.0-beta.7
 
 ### Added
