@@ -6,7 +6,7 @@ window.OV = {
     try { const r = await fetch('/config/' + name, { cache: 'no-store' }); return await r.json(); } catch { return {}; }
   },
   listen(channel, fn) {
-    const es = new EventSource('/events/' + channel);
+    const es = new EventSource('/events/' + channel + (this.params.get('preview') === '1' ? '?preview=1' : ''));
     es.onmessage = (e) => { try { fn(JSON.parse(e.data)); } catch (err) { console.error(err); } };
     return es;
   },

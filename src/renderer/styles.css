@@ -122,3 +122,8 @@ canvas.sched { width: 100%; max-width: 460px; aspect-ratio: 1; border-radius: va
 .rarity-common { color: #C4C7CF; } .rarity-uncommon { color: #8FE3A1; } .rarity-rare { color: #7FB7FF; } .rarity-legendary { color: var(--gold); }
 @media (max-width: 1100px) { .g5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .item .btn.fill { background: var(--panel); }
+
+.ovp { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: repeating-conic-gradient(#1A1C24 0 25%, #20232C 0 50%) 0 0 / 28px 28px; }
+.ovp-stage { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+.ovp-stage iframe { position: absolute; border: 0; background: transparent; }
+.ovp-label { position: absolute; top: 10px; left: 12px; font-size: 11px; color: #A0A4AE; background: #0E0F13; border-radius: 6px; padding: 3px 8px; z-index: 2; }

@@ -125,6 +125,14 @@ fs.mkdirSync(OUT, { recursive: true });
   check(await page.locator('text=Version 0.1.0-beta.2 is ready').count() === 1, 'update banner');
   await page.screenshot({ path: path.join(OUT, '1-dashboard.png') });
 
+  // chat panel follows the window height
+  const h1 = await page.locator('#dashChat').evaluate(e => e.closest('.chatcard').getBoundingClientRect().bottom);
+  check(Math.abs(h1 - 900) < 40, 'chat reaches bottom at 900px tall: ' + h1);
+  await page.setViewportSize({ width: 1360, height: 1150 }); await page.waitForTimeout(250);
+  const h2 = await page.locator('#dashChat').evaluate(e => e.closest('.chatcard').getBoundingClientRect().bottom);
+  check(Math.abs(h2 - 1150) < 40, 'chat grows with the window: ' + h2);
+  await page.setViewportSize({ width: 1360, height: 900 }); await page.waitForTimeout(250);
+
   // send a chat message that triggers a command
   await page.fill('#dashChatIn', '!lurk');
   await page.press('#dashChatIn', 'Enter');
@@ -161,15 +169,27 @@ fs.mkdirSync(OUT, { recursive: true });
   await page.waitForTimeout(600);
   check(await page.locator('table.t td:has-text("Airhorn")').count() === 1, 'reward created');
 
-  // Widgets: fire test alerts and a pack into the overlays
+  // Widgets: preview panel shows the overlay and test buttons play into it
   await page.click('nav.side a[data-page="widgets"]'); await page.waitForTimeout(300);
+  check(await page.locator('#ovpStage iframe').count() === 1, 'widget preview frame');
+  await page.click('[data-act="wPreviewTest"][data-t="follow"]'); await page.waitForTimeout(900);
+  await page.screenshot({ path: path.join(OUT, '16-widgets-preview-alert.png') });
+  check(await page.frameLocator('#ovpStage iframe').locator('.box').count() === 1, 'alert shows in preview');
+  await page.click('[data-act="wPreview"][data-k="packs"]'); await page.waitForTimeout(400);
+  await page.click('[data-act="wPreviewTest"][data-t="pack"]'); await page.waitForTimeout(3600);
+  await page.screenshot({ path: path.join(OUT, '17-widgets-preview-pack.png') });
+  check(await page.frameLocator('#ovpStage iframe').locator('.card.flip').count() >= 1, 'pack shows in preview');
+  await page.click('[data-act="wPreview"][data-k="chat"]'); await page.waitForTimeout(400);
+  await page.click('[data-act="wPreviewTest"][data-t="chat"]'); await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(OUT, '18-widgets-preview-chat.png') });
+  await page.click('[data-act="wPreview"][data-k="alerts"]'); await page.waitForTimeout(300);
   await page.click('[data-act="alertTest"][data-k="raid"]');
   await page.click('[data-act="packTest"]');
   await page.click('nav.side a[data-page="chatoverlay"]'); await page.waitForTimeout(300);
   await page.click('[data-act="testChat"]');
   await page.waitForTimeout(900);
   await ovPages.alerts.screenshot({ path: path.join(OUT, '11-overlay-alerts.png') });
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(6500);
   await ovPages.packs.screenshot({ path: path.join(OUT, '12-overlay-packs.png') });
   await ovPages.chat.screenshot({ path: path.join(OUT, '13-overlay-chat.png') });
   check(await ovPages.chat.locator('.m').count() >= 4, 'chat overlay received messages: ' + await ovPages.chat.locator('.m').count());

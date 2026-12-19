@@ -28,6 +28,7 @@
 <script>
 (async function () {
   const stage = document.getElementById('stage');
+  const muted = OV.params.get('mute') === '1';
   let cfg = {};
   const queue = [];
   let busy = false;
@@ -47,14 +48,14 @@
 
   async function show(a) {
     const vol = (a.volume ?? 0.7) * (cfg.masterVolume ?? 0.8);
-    if (a.soundOnly) { OV.play(a.sound, vol); await OV.sleep(400); return; }
+    if (a.soundOnly) { if (!muted) OV.play(a.sound, vol); await OV.sleep(400); return; }
     const anim = (cfg.style && cfg.style.animation) || 'slide';
     const box = document.createElement('div');
     box.className = 'box ' + anim + '-in';
     const words = OV.esc(a.text).split(' ');
     box.innerHTML = `<div class="t"><b>${words.shift() || ''}</b> ${words.join(' ')}</div>${a.sub ? `<div class="s">${OV.esc(a.sub)}</div>` : ''}`;
     stage.appendChild(box);
-    OV.play(a.sound, vol);
+    if (!muted) OV.play(a.sound, vol);
     await OV.sleep(Math.max(2, Number(a.duration) || 5) * 1000);
     box.className = 'box ' + anim + '-out';
     await OV.sleep(550);

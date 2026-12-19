@@ -188,11 +188,28 @@ const App = {
     if (this.pages[page].mount) this.pages[page].mount(main);
   },
 
+  // Make chat panels reach the bottom of the window, whatever its size.
+  fitChat() {
+    const main = $('#main');
+    if (!main) return;
+    const mr = main.getBoundingClientRect();
+    const padBottom = parseFloat(getComputedStyle(main).paddingBottom) || 24;
+    for (const card of $$('.chatcard', main)) {
+      const box = $('.chatbox', card);
+      const atBottom = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+      const top = card.getBoundingClientRect().top - mr.top + main.scrollTop;
+      card.style.height = Math.max(420, Math.floor(main.clientHeight - top - padBottom)) + 'px';
+      if (box && atBottom) box.scrollTop = box.scrollHeight;
+    }
+  },
+
   rerender() { const main = $('#main'); const y = main.scrollTop; this.go(this.page); main.scrollTop = y; },
 
   call(hook, ...a) { const p = this.pages[this.page]; if (p && p[hook]) { try { p[hook](...a); } catch (e) { console.error(e); } } },
 
   bindGlobal() {
+    let rt;
+    window.addEventListener('resize', () => { cancelAnimationFrame(rt); rt = requestAnimationFrame(() => { this.fitChat(); this.call('onResize'); }); });
     document.addEventListener('click', (e) => {
       const nav = e.target.closest('[data-page]');
       if (nav) { e.preventDefault(); return this.go(nav.dataset.page); }

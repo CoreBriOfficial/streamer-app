@@ -13,7 +13,8 @@ const TYPES = {
 const OVERLAYS = { chat: 'chat.html', alerts: 'alerts.html', packs: 'packs.html' };
 
 function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }) {
-  const clients = new Map(); // channel -> Set(res)
+  const clients = new Map(); // channel -> Set(res)  (OBS sources)
+  const previews = new Map(); // channel -> Set(res)  (previews inside the app)
 
   function send(res, status, type, body, extra = {}) {
     res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', ...extra });
@@ -58,23 +59,25 @@ function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }
       const ch = ev[1];
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
       res.write('retry: 2000\n\n');
-      if (!clients.has(ch)) clients.set(ch, new Set());
-      clients.get(ch).add(res);
-      req.on('close', () => clients.get(ch).delete(res));
+      const pool = url.searchParams.get('preview') === '1' ? previews : clients;
+      if (!pool.has(ch)) pool.set(ch, new Set());
+      pool.get(ch).add(res);
+      req.on('close', () => pool.get(ch).delete(res));
       return;
     }
     send(res, 404, 'text/plain', 'Not found');
   });
 
   const beat = setInterval(() => {
-    for (const set of clients.values()) for (const res of set) res.write(': ping\n\n');
+    for (const pool of [clients, previews]) for (const set of pool.values()) for (const res of set) res.write(': ping\n\n');
   }, 25000);
   server.on('close', () => clearInterval(beat));
 
   function broadcast(channel, data) {
+    const msg = 'data: ' + JSON.stringify(data) + '\n\n';
+    for (const res of previews.get(channel) || []) res.write(msg);
     const set = clients.get(channel);
     if (!set) return 0;
-    const msg = 'data: ' + JSON.stringify(data) + '\n\n';
     for (const res of set) res.write(msg);
     return set.size;
   }

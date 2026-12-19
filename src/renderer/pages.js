@@ -21,7 +21,7 @@ function queueList() {
 }
 
 function chatPanel(id, height) {
-  return `<section class="card" style="min-height:${height}px;flex:1 1 320px" aria-label="Chat">
+  return `<section class="card chatcard" style="min-height:420px;height:${height}px;flex:1 1 320px" aria-label="Chat">
     <div class="card-head"><h2>Chat</h2><span class="muted">More platforms coming soon</span></div>
     <div class="chatbox" id="${id}">${App.chat.slice(-80).map(m => App.chatLine(m)).join('')}</div>
     <div class="sendrow"><input class="i" id="${id}In" placeholder="Send a message" data-enter="sendChat" aria-label="Message">
@@ -82,7 +82,7 @@ App.pages.dashboard = {
       <span class="pill ${tw.esState === 'connected' ? 'ok' : ''}">Events: ${tw.esState}</span>
       <span class="pill ${tw.stream.live ? 'bad' : ''}">${tw.stream.live ? '● Live · ' + App.uptime() : 'Offline'}</span>`;
   },
-  mount() { scrollChat('dashChat'); },
+  mount() { App.fitChat(); scrollChat('dashChat'); },
   onChat(m) { appendChat('dashChat', App.chatLine(m)); },
   onEvent(ev) {
     appendChat('dashChat', `<div class="chatline event">${App.eventText(ev)}</div>`);
@@ -138,6 +138,7 @@ App.pages.live = {
   },
   feed() { const list = this.filter === 'all' ? App.events : App.events.filter(e => e.kind === this.filter || (this.filter === 'sub' && ['resub', 'gift'].includes(e.kind))); return eventFeed(list, 40); },
   mount() {
+    App.fitChat();
     scrollChat('liveChat');
     App.tw.getChatSettings().then(s => { this.chatModes = s || {}; const el = $('#chatModes'); if (el) el.innerHTML = this.modes(); }).catch(() => {});
     let t;
@@ -449,6 +450,7 @@ App.pages.widgets = {
     <section class="card"><h2>Your OBS links</h2>
       ${[['alerts', 'Alerts', 'Follows, subs, raids, bits and redeems'], ['chat', 'Chat overlay', 'Style it on the Chat overlay page'], ['packs', 'Card Pack Opener', 'Opens packs when the linked reward is redeemed']].map(([k, l, d]) => `<div class="item"><div class="grow"><b>${l}</b><div class="muted">${d} · ${v[k] ? `<span class="ok">open in ${v[k]} OBS source${v[k] > 1 ? 's' : ''}</span>` : 'not open in OBS yet'}</div></div><code class="small muted">${esc(App.overlayUrl(k))}</code>${copyBtn(App.overlayUrl(k))}</div>`).join('')}
       <div class="muted">Custom HTML/CSS/JS widgets and the Community tab are coming in a later beta.</div></section>
+    ${this.previewHtml()}
     <div class="row">
       <section class="card grow2"><div class="card-head"><h2>Alerts</h2><div class="muted">Use {user}, {amount}, {months}, {reward}</div></div>
         ${ALERT_TYPES.map(([k, l]) => { const a = A[k]; return `<div class="item" style="flex-wrap:wrap">
@@ -472,7 +474,37 @@ App.pages.widgets = {
         <h2>Top collectors</h2>${top.length ? top.map(([l, n, u], i) => `<div class="item"><b>${i + 1}</b><div class="grow">${esc(l)}</div><span class="muted">${n} cards · ${u} kinds</span></div>`).join('') : '<div class="empty">No packs opened yet.</div>'}
       </section></div>`;
   },
-  mount() { api.overlayInfo().then(i => { App.overlay = i; }); },
+  preview: 'alerts', previewSound: false,
+  previewHtml() {
+    const k = this.preview;
+    const base = App.overlayUrl(k);
+    if (!base) return '';
+    const src = `${base}?preview=1${k === 'alerts' && !this.previewSound ? '&mute=1' : ''}`;
+    // Alerts and packs fill the whole 1920x1080 screen; chat sits in a column on the left like it would in OBS.
+    const frame = k === 'chat' ? 'left:40px;top:300px;width:520px;height:740px' : 'left:0;top:0;width:1920px;height:1080px';
+    const tests = { alerts: [['follow', 'Follow'], ['sub', 'Sub'], ['raid', 'Raid'], ['bits', 'Bits'], ['redeem', 'Redeem']], packs: [['pack', 'Open a pack']], chat: [['chat', 'Chat message']] }[k];
+    return `<section class="card" aria-label="Preview"><div class="card-head"><h2>Preview</h2>
+        <div class="chips">${[['alerts', 'Alerts'], ['chat', 'Chat overlay'], ['packs', 'Card Pack Opener']].map(([v, l]) => `<button class="chip ${k === v ? 'on' : ''}" data-act="wPreview" data-k="${v}">${l}</button>`).join('')}</div></div>
+      <div class="ovp" id="ovp"><span class="ovp-label">Preview · how it looks on a 1920 × 1080 stream</span>
+        <div class="ovp-stage" id="ovpStage"><iframe title="Overlay preview" src="${esc(src)}" style="${frame}"></iframe></div></div>
+      <div class="btns"><span class="muted">Test:</span>${tests.map(([t, l]) => `<button class="btn sm fill" data-act="wPreviewTest" data-t="${t}">${l}</button>`).join('')}
+        ${k === 'alerts' ? `<label class="chk" style="margin-left:auto"><input type="checkbox" id="wPrevSound" ${this.previewSound ? 'checked' : ''}>Play sounds in preview</label>` : ''}</div>
+      <div class="muted">Tests also show in OBS if the overlay is open there. The preview only plays sounds when you turn it on, so they don't double up on stream.</div></section>`;
+  },
+  fitPreview() {
+    const box = $('#ovp'), stage = $('#ovpStage');
+    if (box && stage) stage.style.transform = `scale(${box.clientWidth / 1920})`;
+  },
+  mount(main) {
+    api.overlayInfo().then(i => { App.overlay = i; });
+    this.fitPreview();
+    const box = $('#ovp', main);
+    if (box && window.ResizeObserver) { this.ro = new ResizeObserver(() => this.fitPreview()); this.ro.observe(box); }
+    const s = $('#wPrevSound', main);
+    if (s) s.addEventListener('change', () => { this.previewSound = s.checked; App.rerender(); });
+  },
+  unmount() { if (this.ro) this.ro.disconnect(); },
+  onResize() { this.fitPreview(); },
   onBind(key, v, type) {
     if (key.startsWith('packs.cards.') || key === 'packs.cardsPerPack') api.emit('packs', { type: 'config' });
     if (key.startsWith('alerts.')) api.emit('alerts', { type: 'config' });
@@ -481,17 +513,23 @@ App.pages.widgets = {
 };
 Object.assign(App.actions, {
   async refreshViewers() { App.overlay = await api.overlayInfo(); App.rerender(); },
+  wPreview(el) { App.pages.widgets.preview = el.dataset.k; App.rerender(); },
+  wPreviewTest(el) {
+    const t = el.dataset.t;
+    if (t === 'pack') return App.openPackFor(App.tw.user.name, App.tw.user.login, true);
+    if (t === 'chat') return App.actions.testChat.call(App);
+    App.fireAlert({ kind: t, user: App.tw.user.name, amount: t === 'raid' ? 25 : t === 'bits' ? 100 : 5, months: 6, reward: 'Hydrate!', input: '' }, true);
+  },
   async alertSound(el) { const r = await api.pickMedia('sound'); if (!r) return; if (r.error) return App.toast(r.error, true); await App.save(`alerts.${el.dataset.k}.sound`, r.name); App.rerender(); },
   async alertSoundClear(el) { await App.save(`alerts.${el.dataset.k}.sound`, ''); App.rerender(); },
   alertTest(el) {
     const u = App.tw.user.name;
     App.fireAlert({ kind: el.dataset.k, user: u, amount: el.dataset.k === 'raid' ? 25 : el.dataset.k === 'bits' ? 100 : 5, months: 6, reward: 'Hydrate!', input: '' }, true);
-    if (!(App.overlay.viewers || {}).alerts) App.toast('Test sent. Add the Alerts link in OBS to see it.');
   },
   async cardAdd() { await App.save('packs.cards', [...App.S.packs.cards, { id: uid(), name: 'New card', rarity: 'common', image: '' }]); App.rerender(); },
   async cardDel(el) { await App.save('packs.cards', App.S.packs.cards.filter((_, i) => i !== Number(el.dataset.i))); App.rerender(); },
   async cardImg(el) { const r = await api.pickMedia('image'); if (!r) return; if (r.error) return App.toast(r.error, true); await App.save(`packs.cards.${el.dataset.i}.image`, r.name); api.emit('packs', { type: 'config' }); App.rerender(); },
-  packTest() { App.openPackFor(App.tw.user.name, App.tw.user.login, true); if (!(App.overlay.viewers || {}).packs) App.toast('Test sent. Add the Card Pack Opener link in OBS to see it.'); }
+  packTest() { App.openPackFor(App.tw.user.name, App.tw.user.login, true); }
 });
 
 // ====================== DISCORD ======================
