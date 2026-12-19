@@ -19,7 +19,7 @@ const DEFAULTS = {
   chatOverlay: {
     style: 'bubbles', font: 'Inter', size: 18, bg: '#0E0F13', bgOpacity: 0.8, radius: 12,
     textColor: '#ECEDEF', showBadges: true, useNameColors: true, highlightRedeems: true,
-    fadeAfter: 30, animation: 'slide', hideCommands: true, hideBots: true, hiddenUsers: 'nightbot, streamelements, moobot, botrix, kickbot', markKick: true
+    fadeAfter: 30, animation: 'slide', hideCommands: true, hideBots: true, hiddenUsers: 'nightbot, streamelements, moobot, botrix, kickbot', markKick: true, customCss: ''
   },
   alerts: {
     follow: { enabled: true, message: '{user} just followed!', duration: 5, sound: '', volume: 0.7 },

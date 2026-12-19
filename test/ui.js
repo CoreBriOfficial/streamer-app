@@ -26,6 +26,8 @@ fs.mkdirSync(OUT, { recursive: true });
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   const errors = [];
   await ctx.exposeBinding('__emit', (_s, ch, d) => ov.broadcast(ch, d));
+  // keep the overlay server's settings in step with the app window's, like the real app does
+  await ctx.exposeBinding('__nodeSet', (_s, k, v) => { const p = k.split('.'); let o = state; for (let i = 0; i < p.length - 1; i++) { if (o[p[i]] == null) o[p[i]] = {}; o = o[p[i]]; } o[p[p.length - 1]] = v; });
   await ctx.addInitScript(({ state, port }) => {
     if (location.protocol !== 'file:') return;
     const S = state; window.__sent = []; window.__discord = [];
@@ -38,9 +40,9 @@ fs.mkdirSync(OUT, { recursive: true });
     ];
     const ok = (data, status = 200) => Promise.resolve({ ok: true, status, data });
     window.api = {
-      get: async (k) => structuredClone(getK(k)), set: async (k, v) => { setK(k, structuredClone(v)); return true; },
+      get: async (k) => structuredClone(getK(k)), set: async (k, v) => { setK(k, structuredClone(v)); window.__nodeSet(k, v); return true; },
       getSecret: async () => ({ access: 'tok', refresh: 'ref', expiresAt: Date.now() + 3600e3 }), setSecret: async () => true,
-      config: async () => ({ appName: 'Streamer App', version: '0.1.0-beta.1', twitchClientId: '', updateRepo: 'me/app' }),
+      config: async () => ({ appName: 'Streamer App', version: '0.1.0-beta.1', twitchClientId: '', updateRepo: 'me/app', betaUnlocksPro: true }),
       request: async ({ url, method = 'GET', body }) => {
         const u = new URL(url); const p = u.pathname;
         if (p.endsWith('/validate')) return ok({ login: 'teststreamer' });
@@ -207,18 +209,37 @@ fs.mkdirSync(OUT, { recursive: true });
   await page.click('[data-act="wPreviewTest"][data-t="follow"]'); await page.waitForTimeout(900);
   await page.screenshot({ path: path.join(OUT, '16-widgets-preview-alert.png') });
   check(await page.frameLocator('#ovpStage iframe').locator('.box').count() === 1, 'alert shows in preview');
-  await page.click('[data-act="wPreview"][data-k="packs"]'); await page.waitForTimeout(400);
-  await page.click('[data-act="wPreviewTest"][data-t="pack"]'); await page.waitForTimeout(3600);
-  await page.screenshot({ path: path.join(OUT, '17-widgets-preview-pack.png') });
-  check(await page.frameLocator('#ovpStage iframe').locator('.card.flip').count() >= 1, 'pack shows in preview');
+  check(await page.locator('[data-act="wPreview"][data-k="packs"]').count() === 0, 'pack opener is no longer on the free Widgets page');
+  await page.evaluate(() => { document.getElementById('main').scrollTop = 0; });
+  await page.screenshot({ path: path.join(OUT, '23-widgets-free.png') });
   await page.click('[data-act="wPreview"][data-k="chat"]'); await page.waitForTimeout(400);
   await page.click('[data-act="wPreviewTest"][data-t="chat"]'); await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(OUT, '18-widgets-preview-chat.png') });
   await page.click('[data-act="wPreview"][data-k="alerts"]'); await page.waitForTimeout(300);
   await page.click('[data-act="alertTest"][data-k="raid"]');
-  await page.click('[data-act="packTest"]');
+  // Pro section
+  check(await page.locator('.pro-nav:has-text("Free for testers") a[data-page="pro-widgets"]').count() === 1, 'pro menu section');
+  await page.click('nav.side a[data-page="pro-widgets"]'); await page.waitForTimeout(400);
+  check(await page.locator('h1:has-text("Pro widgets")').count() === 1 && await page.locator('text=Pro is free for all testers').count() === 1, 'pro widgets page');
+  await page.click('[data-act="wPreviewTest"][data-t="pack"]'); await page.waitForTimeout(3600);
+  check(await page.frameLocator('#ovpStage iframe').locator('.card.flip').count() >= 1, 'pack shows in pro preview');
+  await page.evaluate(() => { document.getElementById('main').scrollTop = 0; });
+  await page.screenshot({ path: path.join(OUT, '20-pro-widgets.png') });
+  await page.screenshot({ path: path.join(OUT, '20b-pro-widgets-full.png'), fullPage: true });
+  await page.click('nav.side a[data-page="pro-chat"]'); await page.waitForTimeout(400);
+  await page.click('[data-act="chatStyle"][data-s="glass"]'); await page.waitForTimeout(300);
+  await page.fill('#proCss', '.m { border-left: 4px solid hotpink; }'); await page.click('[data-act="proCssSave"]'); await page.waitForTimeout(300);
+  await page.click('[data-act="testChat"]'); await page.waitForTimeout(600);
+  await page.reload ? null : null;
+  check(await ovPages.chat.evaluate(() => document.body.className.includes('style-glass') && document.getElementById('customCss').textContent.includes('hotpink')), 'glass + custom css reach the OBS overlay');
+  check(await page.evaluate(() => App.S.chatOverlay.style === 'glass' && App.S.chatOverlay.customCss.includes('hotpink')), 'glass style + custom css saved');
+  await page.screenshot({ path: path.join(OUT, '21-pro-chat.png') });
+  await page.click('nav.side a[data-page="pro-appearance"]'); await page.waitForTimeout(3800);
+  await page.screenshot({ path: path.join(OUT, '22-pro-appearance.png') });
+
   await page.click('nav.side a[data-page="chatoverlay"]'); await page.waitForTimeout(300);
   await page.click('[data-act="testChat"]');
+  await page.evaluate(() => App.openPackFor('TestStreamer', 'teststreamer', true));
   await page.waitForTimeout(900);
   await ovPages.alerts.screenshot({ path: path.join(OUT, '11-overlay-alerts.png') });
   await page.waitForTimeout(6500);
@@ -244,8 +265,8 @@ fs.mkdirSync(OUT, { recursive: true });
   check(await page.locator('#kickBox:has-text("AnotherKick")').count() === 1, 'kick reconnect by name');
   await page.screenshot({ path: path.join(OUT, '19-settings-kick.png') });
 
-  // Settings: theme switch
-  await page.click('nav.side a[data-page="settings"]'); await page.waitForTimeout(200);
+  // Pro › Appearance: theme switch
+  await page.click('nav.side a[data-page="pro-appearance"]'); await page.waitForTimeout(200);
   await page.click('[data-act="theme"][data-t="grape"]'); await page.waitForTimeout(200);
   await page.screenshot({ path: path.join(OUT, '14-settings-grape.png'), fullPage: true });
   await page.click('[data-act="theme"][data-t="daylight"]'); await page.waitForTimeout(200);

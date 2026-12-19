@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-beta.6
+
+- **New Pro section** at the bottom of the side menu: Pro Widgets, Pro Chat overlay and Pro Appearance. **Pro is free for all testers** during the beta; at full release it becomes a subscription.
+- **Card Pack Opener moved to Pro › Widgets**, with its own OBS link and live preview. The free Widgets page keeps Alerts and Chat overlay.
+- **Pro chat styles:** Neon, Glass and Retro, plus a Custom CSS box for full control of the chat overlay.
+- **App colors moved to Pro › Appearance** (themes and custom colors), out of Settings.
+- Fixed built-in chat styles overriding custom CSS.
+
 ## 0.1.0-beta.5
 
 - **Fixed an error when closing the app.** With Kick connected, the hidden kick.com window kept the app running after you closed it, and opening it again showed "Object has been destroyed". Closing the window now fully quits the app.

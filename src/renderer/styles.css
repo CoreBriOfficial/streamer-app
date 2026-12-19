@@ -127,3 +127,9 @@ canvas.sched { width: 100%; max-width: 460px; aspect-ratio: 1; border-radius: va
 .ovp-stage { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
 .ovp-stage iframe { position: absolute; border: 0; background: transparent; }
 .ovp-label { position: absolute; top: 10px; left: 12px; font-size: 11px; color: #A0A4AE; background: #0E0F13; border-radius: 6px; padding: 3px 8px; z-index: 2; }
+
+.pro-nav { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; }
+.pro-head { display: flex; align-items: center; justify-content: space-between; padding: 0 12px 6px; }
+.pro-head span:first-child { font-size: 11px; font-weight: 800; letter-spacing: .14em; color: var(--gold); }
+.pro-free { font-size: 10px; color: var(--gold); border: 1px solid var(--gold-line); border-radius: 999px; padding: 1px 7px; }
+.pro-nav a.on { box-shadow: inset 3px 0 0 var(--gold); }

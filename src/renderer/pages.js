@@ -72,7 +72,7 @@ App.pages.dashboard = {
             <div class="g4" style="grid-template-columns:repeat(7,minmax(0,1fr));gap:5px">${App.S.schedule.days.map(x => `<div class="item" style="flex-direction:column;gap:2px;padding:8px 2px;text-align:center"><span class="muted">${x.day}</span><b class="small ${x.on ? 'ok' : 'muted'}">${x.on ? esc(x.time.replace(':00', '')) : 'Off'}</b></div>`).join('')}</div></section>
         </div>
         <section class="card"><div class="card-head"><h2>Recent events</h2><a href="#" data-page="live">Live tab →</a></div><div id="dashEvents" class="col" style="gap:8px">${eventFeed(App.events, 5)}</div></section>
-        <section class="card gold"><b class="warn">Pro features are free during the beta</b><div class="muted">Pack opener, custom colors and future Pro widgets are unlocked for testers.</div></section>
+        <section class="card gold"><div class="card-head"><b class="warn">Pro is free for all testers</b><a href="#" data-page="pro-widgets" class="small" style="color:var(--gold)">See Pro features →</a></div><div class="muted">Pro widgets like the Card Pack Opener, Pro chat overlay styles and app themes are unlocked during the beta.</div></section>
       </div>
     </div>`;
   },
@@ -286,7 +286,8 @@ App.pages.chatoverlay = {
     const o = App.S.chatOverlay, url = App.overlayUrl('chat');
     return `<div class="head"><div><h1>Chat overlay</h1><div class="sub">Style how chat looks on stream. Changes show in OBS right away.</div></div>
       <div class="btns"><button class="btn fill" data-act="testChat">Send test message</button>${copyBtn(url)}</div></div>
-    <div class="chips"><span class="muted" style="align-self:center">Start from a style</span>${['bubbles', 'clean', 'minimal', 'neon'].map(s => `<button class="chip ${o.style === s ? 'on' : ''}" data-act="chatStyle" data-s="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>
+    <div class="chips"><span class="muted" style="align-self:center">Start from a style</span>${['bubbles', 'clean', 'minimal'].map(s => `<button class="chip ${o.style === s ? 'on' : ''}" data-act="chatStyle" data-s="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}
+      <a href="#" class="chip" data-page="pro-chat" style="border-color:var(--gold-line);color:var(--gold)">More styles &amp; custom CSS · PRO</a></div>
     <div class="row">
       <section class="col grow2"><iframe class="preview-frame" id="chatFrame" title="Chat overlay preview" src="${url ? esc(url) + '?preview=1' : 'about:blank'}"></iframe>
         <div class="muted">In OBS: add a Browser Source, paste the link, and set it to about 500 × 700. Tip: tick "Shutdown source when not visible" off.</div></section>
@@ -312,7 +313,9 @@ Object.assign(App.actions, {
       bubbles: { bg: '#0E0F13', bgOpacity: 0.8, radius: 12, textColor: '#ECEDEF' },
       clean: { bg: '#000000', bgOpacity: 0.0, radius: 0, textColor: '#FFFFFF' },
       minimal: { bg: '#000000', bgOpacity: 0.35, radius: 4, textColor: '#FFFFFF' },
-      neon: { bg: '#120E19', bgOpacity: 0.85, radius: 16, textColor: '#F2E9FF' }
+      neon: { bg: '#120E19', bgOpacity: 0.85, radius: 16, textColor: '#F2E9FF' },
+      glass: { bg: '#FFFFFF', bgOpacity: 0.1, radius: 14, textColor: '#FFFFFF' },
+      retro: { bg: '#1B1033', bgOpacity: 0.9, radius: 0, textColor: '#FFF6D6' }
     };
     await App.save('chatOverlay', { ...App.S.chatOverlay, ...presets[el.dataset.s], style: el.dataset.s });
     api.emit('chat', { type: 'config' }); App.rerender();
@@ -442,19 +445,53 @@ Object.assign(App.actions, {
 
 // ====================== WIDGETS ======================
 const ALERT_TYPES = [['follow', 'Follow'], ['sub', 'New sub'], ['resub', 'Resub'], ['gift', 'Gift subs'], ['raid', 'Raid'], ['bits', 'Bits'], ['redeem', 'Channel point redeem']];
+// Shared live preview of an overlay, scaled from 1920x1080 to fit the page.
+const Preview = {
+  html(page, kinds) {
+    if (!kinds.includes(page.preview)) page.preview = kinds[0];
+    const k = page.preview;
+    const base = App.overlayUrl(k);
+    if (!base) return '';
+    const src = `${base}?preview=1${k === 'alerts' && !page.previewSound ? '&mute=1' : ''}`;
+    // Alerts and packs fill the whole 1920x1080 screen; chat sits in a column on the left like it would in OBS.
+    const frame = k === 'chat' ? 'left:40px;top:300px;width:520px;height:740px' : 'left:0;top:0;width:1920px;height:1080px';
+    const tests = { alerts: [['follow', 'Follow'], ['sub', 'Sub'], ['raid', 'Raid'], ['bits', 'Bits'], ['redeem', 'Redeem']], packs: [['pack', 'Open a pack']], chat: [['chat', 'Chat message']] }[k];
+    const names = { alerts: 'Alerts', chat: 'Chat overlay', packs: 'Card Pack Opener' };
+    return `<section class="card" aria-label="Preview"><div class="card-head"><h2>Preview</h2>
+        ${kinds.length > 1 ? `<div class="chips">${kinds.map(v => `<button class="chip ${k === v ? 'on' : ''}" data-act="wPreview" data-k="${v}">${names[v]}</button>`).join('')}</div>` : ''}</div>
+      <div class="ovp" id="ovp"><span class="ovp-label">Preview · how it looks on a 1920 × 1080 stream</span>
+        <div class="ovp-stage" id="ovpStage"><iframe title="Overlay preview" src="${esc(src)}" style="${frame}"></iframe></div></div>
+      <div class="btns"><span class="muted">Test:</span>${tests.map(([t, l]) => `<button class="btn sm fill" data-act="wPreviewTest" data-t="${t}">${l}</button>`).join('')}
+        ${k === 'alerts' ? `<label class="chk" style="margin-left:auto"><input type="checkbox" id="wPrevSound" ${page.previewSound ? 'checked' : ''}>Play sounds in preview</label>` : ''}</div>
+      <div class="muted">Tests also show in OBS if the overlay is open there.${k === 'alerts' ? " The preview only plays sounds when you turn it on, so they don't double up on stream." : ''}</div></section>`;
+  },
+  fit() { const box = $('#ovp'), stage = $('#ovpStage'); if (box && stage) stage.style.transform = `scale(${box.clientWidth / 1920})`; },
+  mount(page, main) {
+    this.fit();
+    const box = $('#ovp', main);
+    if (box && window.ResizeObserver) { page.ro = new ResizeObserver(() => this.fit()); page.ro.observe(box); }
+    const s = $('#wPrevSound', main);
+    if (s) s.addEventListener('change', () => { page.previewSound = s.checked; App.rerender(); });
+  },
+  unmount(page) { if (page.ro) page.ro.disconnect(); }
+};
+
+const proBanner = () => `<section class="card gold"><div class="card-head"><b class="warn">Pro is free for all testers</b><span class="tag pro">PRO</span></div>
+  <div class="muted">Everything in the Pro section is unlocked during the beta, so you can try it all. At full release, Pro becomes a subscription.</div></section>`;
+const proLocked = (what) => `<section class="card gold"><h2 class="warn">${what} is a Pro feature</h2><div class="muted">Unlock Pro to use it.</div><div class="btns"><button class="btn gold" data-page="settings">Get Pro</button></div></section>`;
+
+// ====================== WIDGETS (free) ======================
 App.pages.widgets = {
+  preview: 'alerts', previewSound: false,
   render() {
-    const A = App.S.alerts, P = App.S.packs, v = App.overlay.viewers || {};
-    const top = Object.entries(P.collections || {}).map(([login, col]) => [login, Object.values(col).reduce((a, n) => a + n, 0), Object.keys(col).length]).sort((a, b) => b[1] - a[1]).slice(0, 8);
-    const packReward = Object.entries(App.S.rewardLinks).find(([, l]) => l.action === 'pack');
+    const A = App.S.alerts, v = App.overlay.viewers || {};
     return `<div class="head"><div><h1>Widgets</h1><div class="sub">Each widget has its own OBS link. Add it in OBS as a Browser Source sized 1920 × 1080.</div></div>
       <button class="btn" data-act="refreshViewers">Check OBS connections</button></div>
     <section class="card"><h2>Your OBS links</h2>
-      ${[['alerts', 'Alerts', 'Follows, subs, raids, bits and redeems'], ['chat', 'Chat overlay', 'Style it on the Chat overlay page'], ['packs', 'Card Pack Opener', 'Opens packs when the linked reward is redeemed']].map(([k, l, d]) => `<div class="item"><div class="grow"><b>${l}</b><div class="muted">${d} · ${v[k] ? `<span class="ok">open in ${v[k]} OBS source${v[k] > 1 ? 's' : ''}</span>` : 'not open in OBS yet'}</div></div><code class="small muted">${esc(App.overlayUrl(k))}</code>${copyBtn(App.overlayUrl(k))}</div>`).join('')}
-      <div class="muted">Custom HTML/CSS/JS widgets and the Community tab are coming in a later beta.</div></section>
-    ${this.previewHtml()}
-    <div class="row">
-      <section class="card grow2"><div class="card-head"><h2>Alerts</h2><div class="muted">Use {user}, {amount}, {months}, {reward}</div></div>
+      ${[['alerts', 'Alerts', 'Follows, subs, raids, bits and redeems'], ['chat', 'Chat overlay', 'Style it on the Chat overlay page']].map(([k, l, d]) => `<div class="item"><div class="grow"><b>${l}</b><div class="muted">${d} · ${v[k] ? `<span class="ok">open in ${v[k]} OBS source${v[k] > 1 ? 's' : ''}</span>` : 'not open in OBS yet'}</div></div><code class="small muted">${esc(App.overlayUrl(k))}</code>${copyBtn(App.overlayUrl(k))}</div>`).join('')}
+      <div class="muted">Looking for the Card Pack Opener? It's under <a href="#" data-page="pro-widgets">Pro › Widgets</a>.</div></section>
+    ${Preview.html(this, ['alerts', 'chat'])}
+    <section class="card"><div class="card-head"><h2>Alerts</h2><div class="muted">Use {user}, {amount}, {months}, {reward}</div></div>
         ${ALERT_TYPES.map(([k, l]) => { const a = A[k]; return `<div class="item" style="flex-wrap:wrap">
           <label class="chk" style="width:150px"><input type="checkbox" data-bind="alerts.${k}.enabled" ${a.enabled ? 'checked' : ''}><b>${l}</b></label>
           <input class="i" style="flex:1 1 220px" data-bind="alerts.${k}.message" value="${esc(a.message)}" aria-label="${l} message">
@@ -464,58 +501,114 @@ App.pages.widgets = {
           <input type="range" min="0" max="1" step="0.05" style="width:80px" data-bind="alerts.${k}.volume" value="${a.volume}" aria-label="${l} volume">
           <button class="btn sm" data-act="alertTest" data-k="${k}">Test</button></div></div>`; }).join('')}
         <h2>Look</h2><div class="g4"><label class="f">Accent<input type="color" data-bind="alerts.style.accent" value="${esc(A.style.accent)}"></label><label class="f">Box<input type="color" data-bind="alerts.style.bg" value="${esc(A.style.bg)}"></label><label class="f">Text<input type="color" data-bind="alerts.style.text" value="${esc(A.style.text)}"></label>${sel('alerts.style.animation', A.style.animation, 'Animation', [['slide', 'Slide up'], ['pop', 'Pop'], ['fade', 'Fade']])}</div>
-      </section>
-      <section class="card" style="flex:1 1 420px"><div class="card-head"><h2>Card Pack Opener</h2><span class="tag pro">PRO · free in beta</span></div>
-        <div class="muted">${packReward ? 'Linked to a channel point reward.' : 'Not linked yet. On Channel points, set a reward to trigger "Pack Opener".'}</div>
-        ${sel('packs.cardsPerPack', P.cardsPerPack, 'Cards per pack', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']])}
-        <div class="col" style="gap:8px">${P.cards.map((c, i) => `<div class="item" style="padding:8px;gap:6px"><input class="i" style="flex:1;min-width:120px" data-bind="packs.cards.${i}.name" value="${esc(c.name)}" aria-label="Card name">
-          <select class="i" style="width:104px;padding:0 4px" data-bind="packs.cards.${i}.rarity" aria-label="Rarity">${['common', 'uncommon', 'rare', 'legendary'].map(r => `<option ${c.rarity === r ? 'selected' : ''}>${r}</option>`).join('')}</select>
-          <button class="btn sm fill" data-act="cardImg" data-i="${i}" aria-label="Card picture" title="Card picture">${c.image ? 'Pic ✓' : 'Pic'}</button><button class="btn sm" data-act="cardDel" data-i="${i}" aria-label="Delete card">✕</button></div>`).join('')}</div>
-        <div class="btns"><button class="btn" data-act="cardAdd">+ Add card</button><button class="btn primary" data-act="packTest">Test open a pack</button></div>
-        <div class="muted">Odds: common 60%, uncommon 25%, rare 11%, legendary 4%.</div>
-        <h2>Top collectors</h2>${top.length ? top.map(([l, n, u], i) => `<div class="item"><b>${i + 1}</b><div class="grow">${esc(l)}</div><span class="muted">${n} cards · ${u} kinds</span></div>`).join('') : '<div class="empty">No packs opened yet.</div>'}
-      </section></div>`;
+    </section>`;
   },
-  preview: 'alerts', previewSound: false,
-  previewHtml() {
-    const k = this.preview;
-    const base = App.overlayUrl(k);
-    if (!base) return '';
-    const src = `${base}?preview=1${k === 'alerts' && !this.previewSound ? '&mute=1' : ''}`;
-    // Alerts and packs fill the whole 1920x1080 screen; chat sits in a column on the left like it would in OBS.
-    const frame = k === 'chat' ? 'left:40px;top:300px;width:520px;height:740px' : 'left:0;top:0;width:1920px;height:1080px';
-    const tests = { alerts: [['follow', 'Follow'], ['sub', 'Sub'], ['raid', 'Raid'], ['bits', 'Bits'], ['redeem', 'Redeem']], packs: [['pack', 'Open a pack']], chat: [['chat', 'Chat message']] }[k];
-    return `<section class="card" aria-label="Preview"><div class="card-head"><h2>Preview</h2>
-        <div class="chips">${[['alerts', 'Alerts'], ['chat', 'Chat overlay'], ['packs', 'Card Pack Opener']].map(([v, l]) => `<button class="chip ${k === v ? 'on' : ''}" data-act="wPreview" data-k="${v}">${l}</button>`).join('')}</div></div>
-      <div class="ovp" id="ovp"><span class="ovp-label">Preview · how it looks on a 1920 × 1080 stream</span>
-        <div class="ovp-stage" id="ovpStage"><iframe title="Overlay preview" src="${esc(src)}" style="${frame}"></iframe></div></div>
-      <div class="btns"><span class="muted">Test:</span>${tests.map(([t, l]) => `<button class="btn sm fill" data-act="wPreviewTest" data-t="${t}">${l}</button>`).join('')}
-        ${k === 'alerts' ? `<label class="chk" style="margin-left:auto"><input type="checkbox" id="wPrevSound" ${this.previewSound ? 'checked' : ''}>Play sounds in preview</label>` : ''}</div>
-      <div class="muted">Tests also show in OBS if the overlay is open there. The preview only plays sounds when you turn it on, so they don't double up on stream.</div></section>`;
-  },
-  fitPreview() {
-    const box = $('#ovp'), stage = $('#ovpStage');
-    if (box && stage) stage.style.transform = `scale(${box.clientWidth / 1920})`;
-  },
-  mount(main) {
-    api.overlayInfo().then(i => { App.overlay = i; });
-    this.fitPreview();
-    const box = $('#ovp', main);
-    if (box && window.ResizeObserver) { this.ro = new ResizeObserver(() => this.fitPreview()); this.ro.observe(box); }
-    const s = $('#wPrevSound', main);
-    if (s) s.addEventListener('change', () => { this.previewSound = s.checked; App.rerender(); });
-  },
-  unmount() { if (this.ro) this.ro.disconnect(); },
-  onResize() { this.fitPreview(); },
+  mount(main) { api.overlayInfo().then(i => { App.overlay = i; }); Preview.mount(this, main); },
+  unmount() { Preview.unmount(this); },
+  onResize() { Preview.fit(); },
   onBind(key, v, type) {
-    if (key.startsWith('packs.cards.') || key === 'packs.cardsPerPack') api.emit('packs', { type: 'config' });
     if (key.startsWith('alerts.')) api.emit('alerts', { type: 'config' });
     if (type === 'change' && /enabled|sound/.test(key)) App.rerender();
   }
 };
+
+// ====================== PRO › WIDGETS ======================
+App.pages['pro-widgets'] = {
+  preview: 'packs', previewSound: false,
+  render() {
+    const head = `<div class="head"><div><h1>Pro widgets <span class="tag pro">PRO</span></h1><div class="sub">Premium widgets for your stream. New ones get added here in updates.</div></div></div>`;
+    if (!App.isPro()) return head + proLocked('Pro widgets');
+    const P = App.S.packs, v = App.overlay.viewers || {};
+    const top = Object.entries(P.collections || {}).map(([login, col]) => [login, Object.values(col).reduce((a, n) => a + n, 0), Object.keys(col).length]).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const packReward = Object.entries(App.S.rewardLinks).find(([, l]) => l.action === 'pack');
+    return head + proBanner() + `
+    <section class="card"><h2>Card Pack Opener</h2>
+      <div class="item"><div class="grow"><b>OBS link</b><div class="muted">${v.packs ? `<span class="ok">open in ${v.packs} OBS source${v.packs > 1 ? 's' : ''}</span>` : 'not open in OBS yet'} · Browser Source, 1920 × 1080</div></div><code class="small muted">${esc(App.overlayUrl('packs'))}</code>${copyBtn(App.overlayUrl('packs'))}</div>
+      <div class="muted">${packReward ? '<span class="ok">● Linked to a channel point reward.</span>' : 'Not linked yet. On <a href="#" data-page="points">Channel points</a>, set a reward to trigger "Pack Opener".'}</div></section>
+    ${Preview.html(this, ['packs'])}
+    <div class="row">
+      <section class="card grow2"><div class="card-head"><h2>Cards</h2><div class="muted">Odds: common 60%, uncommon 25%, rare 11%, legendary 4%</div></div>
+        ${sel('packs.cardsPerPack', P.cardsPerPack, 'Cards per pack', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']])}
+        <div class="col" style="gap:8px">${P.cards.map((c, i) => `<div class="item" style="padding:8px;gap:6px"><input class="i" style="flex:1;min-width:120px" data-bind="packs.cards.${i}.name" value="${esc(c.name)}" aria-label="Card name">
+          <select class="i" style="width:118px;padding:0 6px" data-bind="packs.cards.${i}.rarity" aria-label="Rarity">${['common', 'uncommon', 'rare', 'legendary'].map(r => `<option ${c.rarity === r ? 'selected' : ''}>${r}</option>`).join('')}</select>
+          <button class="btn sm fill" data-act="cardImg" data-i="${i}" aria-label="Card picture" title="Card picture">${c.image ? 'Picture ✓' : 'Add picture'}</button><button class="btn sm" data-act="cardDel" data-i="${i}" aria-label="Delete card">✕</button></div>`).join('')}</div>
+        <div class="btns"><button class="btn" data-act="cardAdd">+ Add card</button></div>
+      </section>
+      <section class="card grow1"><h2>Top collectors</h2>${top.length ? top.map(([l, n, u], i) => `<div class="item"><b>${i + 1}</b><div class="grow">${esc(l)}</div><span class="muted">${n} cards · ${u} kinds</span></div>`).join('') : '<div class="empty">No packs opened yet.</div>'}
+        <div class="muted">Viewers can type <b>!cards</b> to see their collection.</div></section>
+    </div>
+    <section class="card" style="border-style:dashed"><h2>More Pro widgets coming soon</h2><div class="muted">New Pro widgets will show up on this page as they're released.</div></section>`;
+  },
+  mount(main) { api.overlayInfo().then(i => { App.overlay = i; }); Preview.mount(this, main); },
+  unmount() { Preview.unmount(this); },
+  onResize() { Preview.fit(); },
+  onBind(key) { if (key.startsWith('packs.cards.') || key === 'packs.cardsPerPack') api.emit('packs', { type: 'config' }); }
+};
+
+// ====================== PRO › CHAT OVERLAY ======================
+const PRO_STYLES = [
+  ['neon', 'Neon', 'Glowing purple frame'],
+  ['glass', 'Glass', 'Frosted see-through panels'],
+  ['retro', 'Retro', 'Pixel arcade font and hard shadows']
+];
+App.pages['pro-chat'] = {
+  render() {
+    const head = `<div class="head"><div><h1>Pro chat overlay <span class="tag pro">PRO</span></h1><div class="sub">Premium styles and full custom CSS for your chat overlay. Basic settings stay on the <a href="#" data-page="chatoverlay">Chat overlay</a> page.</div></div>
+      <div class="btns"><button class="btn fill" data-act="testChat">Send test message</button>${copyBtn(App.overlayUrl('chat'))}</div></div>`;
+    if (!App.isPro()) return head + proLocked('The Pro chat overlay');
+    const o = App.S.chatOverlay, url = App.overlayUrl('chat');
+    return head + proBanner() + `
+    <div class="row">
+      <section class="col grow2"><iframe class="preview-frame" id="chatFrame" title="Chat overlay preview" src="${url ? esc(url) + '?preview=1' : 'about:blank'}"></iframe></section>
+      <div class="col grow1">
+        <section class="card"><h2>Premium styles</h2>
+          ${PRO_STYLES.map(([k, l, d]) => `<button class="item" style="text-align:left;border:0;cursor:pointer;${o.style === k ? 'outline:2px solid var(--accent)' : ''}" data-act="chatStyle" data-s="${k}"><div class="grow"><b>${l}</b><div class="muted">${d}</div></div>${o.style === k ? '<span class="ok small">● In use</span>' : ''}</button>`).join('')}
+          <div class="muted">Free styles (Bubbles, Clean, Minimal) are on the Chat overlay page.</div></section>
+        <section class="card"><h2>Custom CSS</h2>
+          <div class="muted">For full control. Messages are <code>.m</code>, names <code>.n</code>, badges <code>.bdg</code>, emotes <code>img.e</code>.</div>
+          <textarea class="i" id="proCss" rows="8" spellcheck="false" style="font-family:Consolas,monospace;font-size:12px" placeholder=".m { border: 2px solid hotpink; }">${esc(o.customCss || '')}</textarea>
+          <div class="btns"><button class="btn primary" data-act="proCssSave">Apply</button><button class="btn" data-act="proCssClear">Clear</button></div></section>
+      </div>
+    </div>`;
+  }
+};
+Object.assign(App.actions, {
+  async proCssSave() { await App.save('chatOverlay.customCss', $('#proCss').value.slice(0, 20000)); api.emit('chat', { type: 'config' }); App.toast('Custom CSS applied to your chat overlay.'); },
+  async proCssClear() { await App.save('chatOverlay.customCss', ''); api.emit('chat', { type: 'config' }); App.rerender(); }
+});
+
+// ====================== PRO › APPEARANCE ======================
+App.pages['pro-appearance'] = {
+  render() {
+    const head = `<div class="head"><div><h1>Appearance <span class="tag pro">PRO</span></h1><div class="sub">Change the colors of the whole app: buttons, background, panels, menu and text.</div></div></div>`;
+    if (!App.isPro()) return head + proLocked('Appearance');
+    const ap = App.S.appearance || {};
+    const t = { ...(THEMES[ap.theme] || THEMES.midnight), ...(ap.custom || {}) };
+    const readable = contrast(t.text, t.bg) >= 4.5 && contrast(t.soft, t.panel) >= 3;
+    const colorField = (k, l) => `<label class="item" style="gap:10px"><input type="color" data-act-color="${k}" value="${esc(t[k])}">${l}</label>`;
+    return head + proBanner() + `<div class="row">
+      <section class="card grow1"><h2>Themes</h2>
+        <div class="g4">${Object.entries(THEMES).map(([k, th]) => `<button class="theme-tile ${ap.theme === k && !ap.custom ? 'on' : ''}" data-act="theme" data-t="${k}"><div class="sw" style="background:${th.bg}"><span style="width:40%;background:${th.accent}"></span><span style="width:25%;background:${th.border2}"></span></div><span class="small">${th.label}</span></button>`).join('')}</div></section>
+      <section class="card grow1"><h2>Custom colors</h2>
+        <div class="g2">${colorField('accent', 'Buttons & accent')}${colorField('bg', 'Background')}${colorField('panel', 'Panels')}${colorField('side', 'Side menu')}${colorField('text', 'Text')}${colorField('soft', 'Soft text')}</div>
+        ${readable ? '' : '<div class="small warn">Some text may be hard to read with these colors. Try a lighter text color or a darker background.</div>'}
+        <div class="btns"><button class="btn" data-act="themeReset">Reset to default</button></div></section></div>`;
+  },
+  mount(main) {
+    $$('[data-act-color]', main).forEach(inp => inp.addEventListener('input', async () => {
+      const ap = App.S.appearance || {};
+      const custom = { ...(ap.custom || {}), [inp.dataset.actColor]: inp.value };
+      if (inp.dataset.actColor === 'panel') custom.panel2 = mix(inp.value, custom.text || (THEMES[ap.theme] || THEMES.midnight).text, 0.06);
+      await App.save('appearance', { theme: ap.theme || 'midnight', custom });
+      App.applyTheme();
+    }));
+    $$('[data-act-color]', main).forEach(inp => inp.addEventListener('change', () => App.rerender()));
+  }
+};
+
 Object.assign(App.actions, {
   async refreshViewers() { App.overlay = await api.overlayInfo(); App.rerender(); },
-  wPreview(el) { App.pages.widgets.preview = el.dataset.k; App.rerender(); },
+  wPreview(el) { App.pages[App.page].preview = el.dataset.k; App.rerender(); },
   wPreviewTest(el) {
     const t = el.dataset.t;
     if (t === 'pack') return App.openPackFor(App.tw.user.name, App.tw.user.login, true);
@@ -655,8 +748,8 @@ App.pages.settings = {
         <div class="item"><div class="grow"><b>Twitch Client ID</b><div class="muted"><code>${esc(App.clientId().slice(0, 6))}…</code></div></div><button class="btn" data-act="changeClientIdSettings">Change</button></div>
         <div id="kickBox">${this.kickHtml()}</div>
         <div class="item"><div class="grow"><b>Discord</b><div class="small ${S.discord.webhook ? 'ok' : 'muted'}">${S.discord.webhook ? '● Webhook linked' : 'Not linked'}</div></div><a href="#" data-page="discord">Manage</a></div></section>
-      <section class="card gold"><div class="card-head"><h2 class="warn">Pro</h2><span class="small">Free during the beta</span></div>
-        <div class="muted">One-time purchase at launch. Unlocks premium widgets and every future Pro feature. Testers have everything unlocked for now.</div></section>
+      <section class="card gold"><div class="card-head"><h2 class="warn">Pro</h2><span class="small">Free for all testers</span></div>
+        <div class="muted">Pro becomes a subscription at full release. It unlocks everything in the Pro section of the menu. Testers have it all unlocked for now.</div></section>
       <section class="card" id="update"><h2>App</h2>
         ${up ? `<div class="card accent"><div class="card-head"><b class="ok">Update available</b><span class="muted">You have ${esc(App.cfg.version)} · new is ${esc(up.version)}</span></div>
           ${up.notes ? `<div class="small" style="white-space:pre-wrap;max-height:160px;overflow:auto">${esc(up.notes)}</div>` : ''}
@@ -674,12 +767,8 @@ App.pages.settings = {
         <label class="f">Master volume<input type="range" min="0" max="1" step="0.05" data-bind="settings.masterVolume" value="${S.settings.masterVolume}"></label>
         ${chk('settings.onlyAlertWhenLive', S.settings.onlyAlertWhenLive, "Only show alerts while I'm live")}
         <div class="muted">Alerts always queue so they never overlap.</div></section>
-      <section class="card"><div class="card-head"><h2>Appearance</h2><span class="tag pro">PRO · free in beta</span></div>
-        <div class="g4">${Object.entries(THEMES).map(([k, th]) => `<button class="theme-tile ${ap.theme === k && !ap.custom ? 'on' : ''}" data-act="theme" data-t="${k}"><div class="sw" style="background:${th.bg}"><span style="width:40%;background:${th.accent}"></span><span style="width:25%;background:${th.border2}"></span></div><span class="small">${th.label}</span></button>`).join('')}</div>
-        <div class="muted">Custom colors</div>
-        <div class="g2">${colorField('accent', 'Buttons & accent')}${colorField('bg', 'Background')}${colorField('panel', 'Panels')}${colorField('side', 'Side menu')}${colorField('text', 'Text')}${colorField('soft', 'Soft text')}</div>
-        ${readable ? '' : '<div class="small warn">Some text may be hard to read with these colors. Try a lighter text color or a darker background.</div>'}
-        <div class="btns"><button class="btn" data-act="themeReset">Reset to default</button></div></section>
+      <section class="card gold"><div class="card-head"><h2 class="warn">Appearance</h2><span class="tag pro">PRO</span></div>
+        <div class="muted">Themes and custom app colors moved to the Pro section.</div><div class="btns"><a href="#" class="btn" data-page="pro-appearance">Open Appearance</a></div></section>
     </div></div>`;
   },
   kickHtml() {
@@ -699,17 +788,7 @@ App.pages.settings = {
         <div class="muted" style="margin:6px 0">Open kick.com/api/v2/channels/YOURNAME in your browser and find <code>"chatroom":{"id":</code> and the top-level <code>"id"</code>.</div>
         <div class="g3"><input class="i" id="kickRoom" placeholder="Chatroom ID" inputmode="numeric"><input class="i" id="kickChan" placeholder="Channel ID" inputmode="numeric"><button class="btn" data-act="kickManual">Use these</button></div></details></div>`;
   },
-  onKick() { const el = $('#kickBox'); if (el) el.innerHTML = this.kickHtml(); },
-  mount(main) {
-    $$('[data-act-color]', main).forEach(inp => inp.addEventListener('input', async () => {
-      const ap = App.S.appearance || {};
-      const custom = { ...(ap.custom || {}), [inp.dataset.actColor]: inp.value };
-      if (inp.dataset.actColor === 'panel') custom.panel2 = mix(inp.value, custom.text || (THEMES[ap.theme] || THEMES.midnight).text, 0.06);
-      await App.save('appearance', { theme: ap.theme || 'midnight', custom });
-      App.applyTheme();
-    }));
-    $$('[data-act-color]', main).forEach(inp => inp.addEventListener('change', () => App.rerender()));
-  }
+  onKick() { const el = $('#kickBox'); if (el) el.innerHTML = this.kickHtml(); }
 };
 Object.assign(App.actions, {
   async theme(el) { await App.save('appearance', { theme: el.dataset.t, custom: null }); App.applyTheme(); App.rerender(); },

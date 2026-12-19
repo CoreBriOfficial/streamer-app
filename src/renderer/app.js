@@ -191,6 +191,8 @@ const App = {
   },
 
   // ---------- layout ----------
+  PRO_NAV: [['pro-widgets', 'Widgets'], ['pro-chat', 'Chat overlay'], ['pro-appearance', 'Appearance']],
+  isPro() { return !!(this.cfg && this.cfg.betaUnlocksPro) || !!(this.S && this.S.license && this.S.license.active); },
   NAV: [['dashboard', 'Dashboard'], ['live', 'Live'], ['commands', 'Commands'], ['chatoverlay', 'Chat overlay'], ['points', 'Channel points'], ['widgets', 'Widgets'], ['discord', 'Discord'], ['schedule', 'Schedule'], ['settings', 'Settings']],
 
   renderShell(keepMain) {
@@ -198,6 +200,8 @@ const App = {
     const nav = `<nav class="side" aria-label="Main">
       <div class="brand">${esc(this.cfg.appName)} <span class="tag beta">BETA</span></div>
       ${this.NAV.map(([k, l]) => `<a href="#" data-page="${k}" class="${this.page === k ? 'on' : ''}">${l}${k === 'live' && this.tw.stream.live ? ' <span class="tag live">LIVE</span>' : ''}</a>`).join('')}
+      <div class="pro-nav"><div class="pro-head"><span>PRO</span><span class="pro-free">${this.isPro() && this.cfg.betaUnlocksPro ? 'Free for testers' : this.isPro() ? '' : 'Locked'}</span></div>
+      ${this.PRO_NAV.map(([k, l]) => `<a href="#" data-page="${k}" class="${this.page === k ? 'on' : ''}">${l}</a>`).join('')}</div>
       <div class="side-foot">
         ${this.update ? `<a href="#" class="update-chip" data-page="settings"><span class="dot"></span>Update available</a>` : ''}
         <div class="me">${u.image ? `<img src="${esc(u.image)}" alt="">` : ''}<div><div>${esc(u.name || '')}</div><div class="muted" id="connStatus"></div></div></div>
