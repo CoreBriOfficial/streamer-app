@@ -5,6 +5,7 @@ const path = require('path');
 
 const DEFAULTS = {
   twitch: { clientId: '', user: null },
+  kick: { slug: '', name: '', chatroomId: 0, channelId: 0 },
   commands: [
     { id: 'c1', name: '!socials', aliases: ['!links'], reply: 'Follow me everywhere: [add your links in Commands]', perm: 'everyone', userCd: 30, globalCd: 10, enabled: true },
     { id: 'c2', name: '!discord', aliases: [], reply: 'Join the community: [add your Discord invite in Commands]', perm: 'everyone', userCd: 30, globalCd: 10, enabled: true },
@@ -18,7 +19,7 @@ const DEFAULTS = {
   chatOverlay: {
     style: 'bubbles', font: 'Inter', size: 18, bg: '#0E0F13', bgOpacity: 0.8, radius: 12,
     textColor: '#ECEDEF', showBadges: true, useNameColors: true, highlightRedeems: true,
-    fadeAfter: 30, animation: 'slide', hideCommands: true, hideBots: true, hiddenUsers: 'nightbot, streamelements, moobot'
+    fadeAfter: 30, animation: 'slide', hideCommands: true, hideBots: true, hiddenUsers: 'nightbot, streamelements, moobot, botrix, kickbot', markKick: true
   },
   alerts: {
     follow: { enabled: true, message: '{user} just followed!', duration: 5, sound: '', volume: 0.7 },

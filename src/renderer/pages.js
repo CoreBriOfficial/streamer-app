@@ -22,7 +22,7 @@ function queueList() {
 
 function chatPanel(id, height) {
   return `<section class="card chatcard" style="min-height:420px;height:${height}px;flex:1 1 320px" aria-label="Chat">
-    <div class="card-head"><h2>Chat</h2><span class="muted">More platforms coming soon</span></div>
+    <div class="card-head"><h2>Chat</h2><span class="muted">${App.kick && App.kick.target ? 'Twitch + <span style="color:#53FC18">Kick</span>' : 'Twitch'}</span></div>
     <div class="chatbox" id="${id}">${App.chat.slice(-80).map(m => App.chatLine(m)).join('')}</div>
     <div class="sendrow"><input class="i" id="${id}In" placeholder="Send a message" data-enter="sendChat" aria-label="Message">
     <button class="btn primary" data-act="sendChat" data-input="${id}In">Send</button></div></section>`;
@@ -80,6 +80,7 @@ App.pages.dashboard = {
     const tw = App.tw;
     return `<span class="pill ${tw.chatState === 'connected' ? 'ok' : ''}">Chat: ${tw.chatState}</span>
       <span class="pill ${tw.esState === 'connected' ? 'ok' : ''}">Events: ${tw.esState}</span>
+      ${App.kick && App.kick.target ? `<span class="pill ${App.kick.state === 'connected' ? 'ok' : ''}">Kick: ${App.kick.state}</span>` : ''}
       <span class="pill ${tw.stream.live ? 'bad' : ''}">${tw.stream.live ? '● Live · ' + App.uptime() : 'Offline'}</span>`;
   },
   mount() { App.fitChat(); scrollChat('dashChat'); },
@@ -91,6 +92,7 @@ App.pages.dashboard = {
   },
   onQueue() { const q = $('#dashQueue'); if (q) q.textContent = App.queue.length; const r = $('#dashRedeems'); if (r) r.textContent = App.session.redeems; },
   onStatus() { const p = $('#dashPills'); if (p) p.innerHTML = this.pills(); },
+  onKick() { this.onStatus(); },
   onStream() { this.onStatus(); },
   onUpdate() { App.rerender(); }
 };
@@ -295,7 +297,7 @@ App.pages.chatoverlay = {
         <div class="g3"><label class="f">Background<input type="color" data-bind="chatOverlay.bg" value="${esc(o.bg)}"></label><label class="f">Text<input type="color" data-bind="chatOverlay.textColor" value="${esc(o.textColor)}"></label><span></span></div>
         <label class="f">How solid the background is<input type="range" min="0" max="1" step="0.05" data-bind="chatOverlay.bgOpacity" data-live value="${o.bgOpacity}"></label>
         <label class="f">Roundness<input type="range" min="0" max="24" data-bind="chatOverlay.radius" data-live value="${o.radius}"></label>
-        <h2>Show</h2>${chk('chatOverlay.showBadges', o.showBadges, 'Badges')}${chk('chatOverlay.useNameColors', o.useNameColors, 'Twitch name colors')}${chk('chatOverlay.highlightRedeems', o.highlightRedeems, 'Highlight channel point messages')}
+        <h2>Show</h2>${chk('chatOverlay.showBadges', o.showBadges, 'Badges')}${chk('chatOverlay.useNameColors', o.useNameColors, 'Twitch name colors')}${chk('chatOverlay.highlightRedeems', o.highlightRedeems, 'Highlight channel point messages')}${chk('chatOverlay.markKick', o.markKick !== false, 'Mark Kick messages with a Kick tag')}
         <h2>Behavior</h2><div class="g2">${sel('chatOverlay.fadeAfter', o.fadeAfter, 'Fade out after', [[0, 'Never'], [10, '10 seconds'], [30, '30 seconds'], [60, '60 seconds'], [120, '2 minutes']])}${sel('chatOverlay.animation', o.animation, 'Animation', [['slide', 'Slide in'], ['fade', 'Fade in'], ['pop', 'Pop'], ['none', 'None']])}</div>
         <h2>Hide</h2>${chk('chatOverlay.hideCommands', o.hideCommands, 'Commands (messages starting with !)')}${chk('chatOverlay.hideBots', o.hideBots, 'Bot replies from this app')}
         ${inp('chatOverlay.hiddenUsers', o.hiddenUsers, 'Hide these users')}
@@ -651,6 +653,7 @@ App.pages.settings = {
       <section class="card"><h2>Accounts</h2>
         <div class="item"><div class="grow"><b>Twitch</b><div class="small ok">● ${esc(u.name)}</div></div><button class="btn" data-act="logout">Log out</button></div>
         <div class="item"><div class="grow"><b>Twitch Client ID</b><div class="muted"><code>${esc(App.clientId().slice(0, 6))}…</code></div></div><button class="btn" data-act="changeClientIdSettings">Change</button></div>
+        <div id="kickBox">${this.kickHtml()}</div>
         <div class="item"><div class="grow"><b>Discord</b><div class="small ${S.discord.webhook ? 'ok' : 'muted'}">${S.discord.webhook ? '● Webhook linked' : 'Not linked'}</div></div><a href="#" data-page="discord">Manage</a></div></section>
       <section class="card gold"><div class="card-head"><h2 class="warn">Pro</h2><span class="small">Free during the beta</span></div>
         <div class="muted">One-time purchase at launch. Unlocks premium widgets and every future Pro feature. Testers have everything unlocked for now.</div></section>
@@ -679,6 +682,23 @@ App.pages.settings = {
         <div class="btns"><button class="btn" data-act="themeReset">Reset to default</button></div></section>
     </div></div>`;
   },
+  kickHtml() {
+    const k = App.S.kick || {}, kc = App.kick;
+    if (k.chatroomId) {
+      const st = kc ? kc.state : 'off';
+      return `<div class="item"><div class="grow"><b>Kick <span class="tag" style="color:#0E0F13;background:#53FC18">BETA</span></b>
+        <div class="small ${st === 'connected' ? 'ok' : 'warn'}">● ${esc(k.name || k.slug)} · ${esc(st)}</div>
+        <div class="muted">Chat and sub, gift and host alerts. Replies on Kick come later.</div></div>
+        <button class="btn" data-act="kickDisconnect">Disconnect</button></div>`;
+    }
+    return `<div class="item" style="flex-direction:column;align-items:stretch"><b>Kick <span class="tag" style="color:#0E0F13;background:#53FC18">BETA</span></b>
+      <div class="muted">Show your Kick chat next to Twitch, plus Kick sub, gift and host alerts. No Kick login needed.</div>
+      <div class="sendrow"><input class="i" id="kickName" placeholder="Your Kick username" data-enter="kickConnect" autocomplete="off"><button class="btn primary" data-act="kickConnect" id="kickBtn">Connect</button></div>
+      <details><summary class="muted" style="cursor:pointer">Advanced: enter the chatroom ID by hand</summary>
+        <div class="muted" style="margin:6px 0">Open kick.com/api/v2/channels/YOURNAME in your browser and find <code>"chatroom":{"id":</code> and the top-level <code>"id"</code>.</div>
+        <div class="g3"><input class="i" id="kickRoom" placeholder="Chatroom ID" inputmode="numeric"><input class="i" id="kickChan" placeholder="Channel ID" inputmode="numeric"><button class="btn" data-act="kickManual">Use these</button></div></details></div>`;
+  },
+  onKick() { const el = $('#kickBox'); if (el) el.innerHTML = this.kickHtml(); },
   mount(main) {
     $$('[data-act-color]', main).forEach(inp => inp.addEventListener('input', async () => {
       const ap = App.S.appearance || {};
@@ -704,5 +724,30 @@ Object.assign(App.actions, {
   },
   async exportData() { if (await api.exportData()) App.toast('Settings exported.'); },
   async importData() { if (await api.importData()) location.reload(); },
+  async kickConnect() {
+    const name = ($('#kickName') || {}).value || '';
+    if (!name.trim()) return App.toast('Type your Kick username first.', true);
+    const btn = $('#kickBtn'); if (btn) { btn.disabled = true; btn.textContent = 'Finding…'; }
+    const r = await api.kickLookup(name.trim());
+    if (btn) { btn.disabled = false; btn.textContent = 'Connect'; }
+    if (r.error) return App.toast(r.error, true);
+    await App.save('kick', { slug: r.slug, name: r.name, chatroomId: r.chatroomId, channelId: r.channelId });
+    App.kick.connect(App.S.kick);
+    App.toast('Kick connected: ' + r.name);
+    App.rerender();
+  },
+  async kickManual() {
+    const room = Number($('#kickRoom').value), chan = Number($('#kickChan').value) || 0;
+    const name = (($('#kickName') || {}).value || '').trim();
+    if (!(room > 0)) return App.toast('Enter the chatroom ID (a number).', true);
+    await App.save('kick', { slug: name.toLowerCase(), name: name || 'Kick', chatroomId: room, channelId: chan });
+    App.kick.connect(App.S.kick);
+    App.rerender();
+  },
+  async kickDisconnect() {
+    App.kick.disconnect();
+    await App.save('kick', { slug: '', name: '', chatroomId: 0, channelId: 0 });
+    App.rerender();
+  },
   async changeClientIdSettings() { if (confirm('Changing the Client ID logs you out. Continue?')) { await App.tw.logout(); App.renderSetup(); } }
 });

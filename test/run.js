@@ -10,6 +10,7 @@ const { createOverlayServer } = require('../src/main/server');
 const net = require('../src/main/net');
 const IRC = require('../src/renderer/irc');
 const { Bot, openPack, formatDuration } = require('../src/renderer/bot');
+const Kick = require('../src/renderer/kick');
 
 let passed = 0;
 const tests = [];
@@ -159,6 +160,21 @@ test('card packs follow rarity odds', () => {
   assert.ok(share > 0.04 && share < 0.09, 'legendary share ' + share);
   assert.deepStrictEqual(openPack([], 3), []);
   assert.strictEqual(formatDuration(3725000), '1h 2m');
+});
+
+test('Kick messages, emotes and alerts are read correctly', () => {
+  const m = Kick.toChat({ id: 'x1', content: 'gg [emote:37226:KEKLEO] nice', type: 'message', sender: { id: 9, username: 'KickFan', slug: 'kickfan', identity: { color: '#FF00AA', badges: [{ type: 'moderator' }, { type: 'subscriber', count: 3 }] } } });
+  assert.strictEqual(m.platform, 'kick'); assert.strictEqual(m.name, 'KickFan'); assert.strictEqual(m.login, 'kick:kickfan');
+  assert.strictEqual(m.isMod, true); assert.strictEqual(m.isSub, true); assert.strictEqual(m.text, 'gg KEKLEO nice');
+  assert.strictEqual(m.pieces[1].url, 'https://files.kick.com/emotes/37226/fullsize');
+  assert.deepStrictEqual(Kick.toEvent('App\\Events\\SubscriptionEvent', { username: 'a', months: 1 }).kind, 'sub');
+  assert.deepStrictEqual(Kick.toEvent('App\\Events\\SubscriptionEvent', { username: 'a', months: 4 }).kind, 'resub');
+  const g = Kick.toEvent('App\\Events\\GiftedSubscriptionsEvent', { gifter_username: 'G', gifted_usernames: ['a', 'b', 'c'] });
+  assert.deepStrictEqual([g.kind, g.user, g.amount], ['gift', 'G', 3]);
+  const h = Kick.toEvent('App\\Events\\StreamHostEvent', { host_username: 'H', number_viewers: 12 });
+  assert.deepStrictEqual([h.kind, h.amount], ['raid', 12]);
+  assert.strictEqual(Kick.toEvent('App\\Events\\FollowersUpdated', { followersCount: 5 }), null, 'count-only follow updates are ignored');
+  assert.strictEqual(Kick.toEvent('App\\Events\\FollowersUpdated', { followed: true, username: 'F' }).kind, 'follow');
 });
 
 (async () => {

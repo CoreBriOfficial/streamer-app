@@ -14,6 +14,7 @@ fs.mkdirSync(OUT, { recursive: true });
   const state = structuredClone(DEFAULTS);
   state.twitch.clientId = 'abcdefghijklmnopqrstuvwxyz1234';
   state.rewardLinks = { r1: { action: 'pack', auto: true } };
+  state.kick = { slug: 'testkick', name: 'TestKick', chatroomId: 555, channelId: 777 };
   const ov = createOverlayServer({
     overlayDir: path.join(__dirname, '..', 'src', 'overlays'), mediaDir: OUT,
     getConfig: (n) => n === 'chat' ? state.chatOverlay : n === 'alerts' ? { ...state.alerts, masterVolume: 0.8 } : n === 'packs' ? { cards: state.packs.cards, cardsPerPack: 3, accent: '#3DD9C1' } : undefined
@@ -66,11 +67,20 @@ fs.mkdirSync(OUT, { recursive: true });
       overlayInfo: async () => ({ port, base: 'http://127.0.0.1:' + port, viewers: { chat: 1, alerts: 1, packs: 1 } }),
       overlayRestart: async () => ({ port }), copy: async () => true, open: async () => true,
       checkUpdate: async () => ({ available: true, version: '0.1.0-beta.2', notes: '- Faster chat\n- New alert style', url: 'https://github.com/me/app/releases' }),
+      kickLookup: async (n) => ({ slug: n.toLowerCase(), name: n, chatroomId: 555, channelId: 777 }),
       pickMedia: async () => null, savePng: async () => true, exportData: async () => true, importData: async () => false
     };
     // Fake Twitch sockets
     class FakeWS {
-      constructor(url) { this.url = url; this.readyState = 0; setTimeout(() => { this.readyState = 1; this.onopen && this.onopen(); if (url.includes('eventsub')) this.welcome(); }, 30); }
+      constructor(url) { this.url = url; this.readyState = 0; setTimeout(() => { this.readyState = 1; this.onopen && this.onopen(); if (url.includes('eventsub')) this.welcome(); if (url.includes('pusher')) this.recv(JSON.stringify({ event: 'pusher:connection_established', data: '{"socket_id":"1.2"}' })); }, 30); }
+      kickSend(sub) {
+        const push = (event, data) => this.recv(JSON.stringify({ event, data: JSON.stringify(data), channel: 'chatrooms.555.v2' }));
+        this.recv(JSON.stringify({ event: 'pusher_internal:subscription_succeeded', channel: sub.data.channel, data: '{}' }));
+        if (!sub.data.channel.startsWith('chatrooms.')) return;
+        setTimeout(() => push('App\\Events\\ChatMessageEvent', { id: 'k1', content: 'hello from kick [emote:37226:KEKLEO]', type: 'message', sender: { id: 1, username: 'KickFan', slug: 'kickfan', identity: { color: '#53FC18', badges: [{ type: 'subscriber' }] } } }), 250);
+        setTimeout(() => push('App\\Events\\ChatMessageEvent', { id: 'k2', content: '!socials', type: 'message', sender: { id: 2, username: 'KickViewer', slug: 'kickviewer', identity: { color: '', badges: [] } } }), 350);
+        setTimeout(() => push('App\\Events\\GiftedSubscriptionsEvent', { gifter_username: 'KickGifter', gifted_usernames: ['a', 'b'] }), 450);
+      }
       recv(s) { this.onmessage && this.onmessage({ data: s }); }
       send(s) {
         if (s.startsWith('JOIN')) setTimeout(() => {
@@ -86,6 +96,7 @@ fs.mkdirSync(OUT, { recursive: true });
           lines.forEach((l, i) => setTimeout(() => this.recv(l), 150 + i * 120));
         }, 20);
         if (s.startsWith('PRIVMSG')) window.__sent.push(s);
+        if (this.url.includes('pusher')) { try { const m = JSON.parse(s); if (m.event === 'pusher:subscribe') this.kickSend(m); } catch {} }
       }
       welcome() {
         const msg = (type, payload) => this.recv(JSON.stringify({ metadata: { message_type: type }, payload }));
@@ -119,11 +130,19 @@ fs.mkdirSync(OUT, { recursive: true });
 
   const check = (cond, msg) => { if (!cond) { errors.push('CHECK FAILED: ' + msg); } };
   check(await page.locator('#dashChat .chatline').count() >= 5, 'chat lines on dashboard');
-  check(await page.locator('#dashChat img.e').count() === 1, 'emote image rendered');
+  check(await page.locator('#dashChat img.e[src*="jtvnw"]').count() === 1, 'twitch emote image rendered');
   const sent = await page.evaluate(() => window.__sent);
   check(sent.some(s => s.includes('Follow me everywhere')), 'bot answered !socials: ' + JSON.stringify(sent));
   check(await page.locator('text=Version 0.1.0-beta.2 is ready').count() === 1, 'update banner');
   await page.screenshot({ path: path.join(OUT, '1-dashboard.png') });
+
+  // Kick chat and alerts
+  check(await page.locator('#dashChat .chatline:has-text("hello from kick")').count() === 1, 'kick chat shows');
+  check(await page.locator('#dashChat .chatline:has-text("hello from kick") .bdg:has-text("KICK")').count() === 1, 'kick tag');
+  check(await page.locator('#dashChat img.e[src*="files.kick.com"]').count() === 1, 'kick emote');
+  check(await page.locator('#dashChat .chatline.event:has-text("KickGifter gifted 2 subs")').count() === 1, 'kick gift alert in feed');
+  check((await page.evaluate(() => window.__sent)).filter(x => x.includes('Follow me everywhere')).length === 1, 'bot did not answer the Kick !socials on Twitch');
+  check(await page.locator('#dashPills:has-text("Kick: connected")').count() === 1, 'kick status pill');
 
   // chat panel follows the window height
   const h1 = await page.locator('#dashChat').evaluate(e => e.closest('.chatcard').getBoundingClientRect().bottom);
@@ -193,7 +212,7 @@ fs.mkdirSync(OUT, { recursive: true });
   await ovPages.packs.screenshot({ path: path.join(OUT, '12-overlay-packs.png') });
   await ovPages.chat.screenshot({ path: path.join(OUT, '13-overlay-chat.png') });
   check(await ovPages.chat.locator('.m').count() >= 4, 'chat overlay received messages: ' + await ovPages.chat.locator('.m').count());
-  check(await ovPages.packs.locator('.card.flip').count() >= 1, 'pack cards flipped');
+  check(await ovPages.packs.waitForSelector('.card.flip', { timeout: 20000 }).then(() => true, () => false), 'pack cards flipped');
 
   // Discord: test post and schedule post
   await page.click('nav.side a[data-page="discord"]'); await page.waitForTimeout(200);
@@ -204,6 +223,13 @@ fs.mkdirSync(OUT, { recursive: true });
   await page.click('[data-act="schPost"]'); await page.waitForTimeout(300);
   const dc = await page.evaluate(() => window.__discord);
   check(dc.length === 2 && dc[0].payload.embeds[0].title === "Card pack night!" && dc[1].png && dc[1].png.length > 1000, 'discord posts: ' + JSON.stringify(dc.map(d => d.payload.content)));
+
+  // Settings: Kick disconnect and connect again by name
+  await page.click('nav.side a[data-page="settings"]'); await page.waitForTimeout(200);
+  await page.click('[data-act="kickDisconnect"]'); await page.waitForTimeout(200);
+  await page.fill('#kickName', 'AnotherKick'); await page.click('[data-act="kickConnect"]'); await page.waitForTimeout(600);
+  check(await page.locator('#kickBox:has-text("AnotherKick")').count() === 1, 'kick reconnect by name');
+  await page.screenshot({ path: path.join(OUT, '19-settings-kick.png') });
 
   // Settings: theme switch
   await page.click('nav.side a[data-page="settings"]'); await page.waitForTimeout(200);

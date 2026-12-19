@@ -21,7 +21,9 @@ A free desktop app for Twitch streamers: chat, a commands bot, alerts, a chat ov
 | **Schedule** | Weekly planner, schedule image, download PNG, post the image to Discord. |
 | **Settings** | Log out, Client ID, overlay port, master volume, themes and custom colors, update check, export and import of settings. |
 
-**Not in this beta yet:** YouTube, Kick and TikTok; a separate bot account; custom HTML/CSS/JS widgets and the Community tab; 7TV/BTTV/FFZ emotes; Twitch schedule sync; OBS scene control; Pro license keys (all Pro features are unlocked for testers).
+**Kick (beta, next update):** Kick chat and Kick sub, gift and host alerts, connected by Kick username in Settings. It uses the same live connection kick.com's website uses, which isn't an official Kick API, so it may need fixes when Kick changes things. Replying on Kick isn't supported yet.
+
+**Not in this beta yet:** YouTube and TikTok; replying in Kick chat; a separate bot account; custom HTML/CSS/JS widgets and the Community tab; 7TV/BTTV/FFZ emotes; Twitch schedule sync; OBS scene control; Pro license keys (all Pro features are unlocked for testers).
 
 ---
 

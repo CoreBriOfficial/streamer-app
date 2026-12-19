@@ -83,6 +83,7 @@ function registerIpc() {
   ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text)); return true; });
   ipcMain.handle('shell:open', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return true; });
   ipcMain.handle('update:check', () => net.checkForUpdate(config.updateRepo, app.getVersion()));
+  ipcMain.handle('kick:lookup', (_e, slug) => kickLookup(slug));
 
   ipcMain.handle('media:pick', async (_e, kind) => {
     const filters = kind === 'sound'
@@ -123,6 +124,30 @@ function registerIpc() {
     store.saveNow();
     return true;
   });
+}
+
+// Kick's channel info sits behind Cloudflare, which blocks plain requests.
+// A hidden browser window loads it like a normal visit and reads the JSON.
+async function kickLookup(slug) {
+  slug = String(slug || '').trim().replace(/^https?:\/\/(www\.)?kick\.com\//i, '').replace(/\/.*$/, '').toLowerCase();
+  if (!/^[a-z0-9_-]{2,30}$/.test(slug)) return { error: 'That is not a Kick username.' };
+  const w = new BrowserWindow({ show: false, width: 900, height: 700, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'persist:kick' } });
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  try {
+    await w.loadURL('https://kick.com/api/v2/channels/' + encodeURIComponent(slug)).catch(() => {});
+    const until = Date.now() + 25000;
+    while (Date.now() < until && !w.isDestroyed()) {
+      const text = await w.webContents.executeJavaScript('document.body ? document.body.innerText : ""', true).catch(() => '');
+      let d = null;
+      try { d = JSON.parse(text); } catch { /* page not ready, or a Cloudflare check is running */ }
+      if (d && d.chatroom && d.chatroom.id) {
+        return { slug: d.slug || slug, name: (d.user && d.user.username) || d.slug || slug, chatroomId: Number(d.chatroom.id), channelId: Number(d.id) || 0, live: !!d.livestream };
+      }
+      if (d && (d.message || d.error)) return { error: /not found/i.test(d.message || d.error) ? 'No Kick channel with that name.' : String(d.message || d.error) };
+      await new Promise(r => setTimeout(r, 800));
+    }
+    return { error: 'Kick did not answer in time. Try again, or enter the chatroom ID by hand under Advanced.' };
+  } finally { if (!w.isDestroyed()) w.destroy(); }
 }
 
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });

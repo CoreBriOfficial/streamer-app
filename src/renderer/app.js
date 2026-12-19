@@ -141,6 +141,13 @@ const App = {
     tw.on('online', () => this.onOnline());
     tw.on('offline', () => this.onOffline());
     tw.start();
+    this.kick = new KickKit.KickClient(this.cfg.kickPusherKey);
+    this.kick.on('chat', (m) => this.onChat(m));
+    this.kick.on('event', (e) => this.onEvent(e));
+    this.kick.on('clear', (c) => api.emit('chat', { type: 'clear', ...c }));
+    this.kick.on('state', () => { this.renderStatus(); this.call('onKick'); });
+    this.kick.on('warning', (w) => this.toast(w, true));
+    if (this.S.kick && this.S.kick.chatroomId) this.kick.connect(this.S.kick);
     tw.refreshStream().catch(() => {});
     this.timers.push(setInterval(() => tw.refreshStream().catch(() => {}), 60000));
     this.timers.push(setInterval(() => this.runTimers(), 30000));
@@ -239,7 +246,7 @@ const App = {
     const o = this.S.chatOverlay;
     if (o.hideCommands && m.text.startsWith('!')) return false;
     const hidden = String(o.hiddenUsers || '').toLowerCase().split(/[,\s]+/).filter(Boolean);
-    if (hidden.includes(m.login.toLowerCase())) return false;
+    if (hidden.includes(m.login.toLowerCase()) || hidden.includes(String(m.name).toLowerCase())) return false;
     if (o.hideBots && m.isBot) return false;
     return true;
   },
@@ -250,6 +257,7 @@ const App = {
     if (m.bits) this.onEvent({ kind: 'bits', user: m.name, amount: m.bits, fromChat: true });
     if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
     this.call('onChat', m);
+    if (m.platform === 'kick') return; // replying on Kick isn't supported yet
     const reply = this.bot.handle(m);
     if (reply) this.sayAsBot(reply);
   },
@@ -400,12 +408,16 @@ const App = {
     const color = m.color || '#7FB7FF';
     const badges = Object.keys(m.badges || {}).map(b => BADGE[b] ? `<span class="bdg" style="background:${BADGE[b][1]}">${BADGE[b][0]}</span>` : '').join('');
     const body = (m.pieces || [{ type: 'text', text: m.text }]).map(p => p.type === 'emote'
-      ? `<img class="e" alt="${esc(p.text)}" title="${esc(p.text)}" src="https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(p.id)}/default/dark/1.0">`
+      ? `<img class="e" alt="${esc(p.text)}" title="${esc(p.text)}" src="${esc(p.url || `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(p.id)}/default/dark/1.0`)}">`
       : esc(p.text)).join('');
-    return `<div class="chatline${m.self ? ' self' : ''}" data-id="${esc(m.id)}">${badges}<span class="n" style="color:${esc(color)}">${esc(m.name)}</span>${m.action ? ' ' : ': '}<span${m.action ? ` style="color:${esc(color)}"` : ''}>${body}</span></div>`;
+    const plat = m.platform === 'kick' ? '<span class="bdg" style="background:#53FC18">KICK</span>' : '';
+    return `<div class="chatline${m.self ? ' self' : ''}" data-id="${esc(m.id)}">${plat}${badges}<span class="n" style="color:${esc(color)}">${esc(m.name)}</span>${m.action ? ' ' : ': '}<span${m.action ? ` style="color:${esc(color)}"` : ''}>${body}</span></div>`;
   },
 
   eventText(ev) {
+    return this.eventTextBase(ev) + (ev.platform === 'kick' ? ' <span class="small" style="color:#53FC18">on Kick</span>' : '');
+  },
+  eventTextBase(ev) {
     switch (ev.kind) {
       case 'follow': return `<b>${esc(ev.user)}</b> followed`;
       case 'sub': return `<b>${esc(ev.user)}</b> subscribed`;

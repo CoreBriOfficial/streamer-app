@@ -48,8 +48,9 @@
     const color = cfg.useNameColors !== false && m.color ? m.color : '#7FB7FF';
     const badges = cfg.showBadges !== false ? Object.keys(m.badges || {}).map(b => BADGE[b] ? `<span class="bdg" style="background:${BADGE[b][1]}">${BADGE[b][0]}</span>` : '').join('') : '';
     const body = (m.pieces || [{ type: 'text', text: m.text }]).map(p => p.type === 'emote'
-      ? `<img class="e" alt="" src="https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(p.id)}/default/dark/2.0">` : OV.esc(p.text)).join('');
-    return `${badges}<span class="n" style="color:${OV.esc(color)}">${OV.esc(m.name)}</span>${m.action ? ' ' : ': '}${body}`;
+      ? `<img class="e" alt="" src="${OV.esc(p.url || `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(p.id)}/default/dark/2.0`)}">` : OV.esc(p.text)).join('');
+    const plat = m.platform === 'kick' && cfg.markKick !== false ? '<span class="bdg" style="background:#53FC18">KICK</span>' : '';
+    return `${plat}${badges}<span class="n" style="color:${OV.esc(color)}">${OV.esc(m.name)}</span>${m.action ? ' ' : ': '}${body}`;
   }
 
   function add(html, id, login, highlight) {

@@ -3,5 +3,6 @@
   "twitchClientId": "6dxcezwnay1nbg3r2hitb1f4v1inn4",
   "updateRepo": "CoreBriOfficial/streamer-app",
   "overlayPort": 17800,
-  "betaUnlocksPro": true
+  "betaUnlocksPro": true,
+  "kickPusherKey": "32cbd69e4b950bf97679"
 }

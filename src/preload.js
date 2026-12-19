@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('api', {
   copy: call('clipboard:write'),
   open: call('shell:open'),
   checkUpdate: call('update:check'),
+  kickLookup: call('kick:lookup'),
   pickMedia: call('media:pick'),
   savePng: call('png:save'),
   exportData: call('data:export'),
