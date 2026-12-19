@@ -4,6 +4,10 @@
 
 ### Added
 - "Created by CoreBri" under the Hearth Live name.
+- Twitch and Kick icons on every chat message and event when Kick is connected, in the app and the chat overlay.
+
+### Changed
+- The KICK text tag is replaced by the Kick icon.
 
 ## 0.1.0-beta.7
 

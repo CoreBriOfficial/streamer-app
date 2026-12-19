@@ -97,6 +97,7 @@ input[type=color] { width: 30px; height: 30px; border: 0; padding: 0; background
 .chatline img.e { height: 22px; vertical-align: -6px; }
 .chatline.event { background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: 9px; padding: 7px 10px; color: var(--text2); }
 .chatline.self .n::after { content: " (you)"; color: var(--soft); font-weight: 400; font-size: 11px; }
+svg.pf { width: 15px; height: 15px; vertical-align: -3px; margin-right: 5px; flex-shrink: 0; }
 .chatline .bdg { font-size: 9px; font-weight: 700; border-radius: 4px; padding: 1px 4px; margin-right: 4px; color: var(--bg); vertical-align: 1px; }
 .sendrow { display: flex; gap: 8px; }
 

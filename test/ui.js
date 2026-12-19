@@ -17,7 +17,7 @@ fs.mkdirSync(OUT, { recursive: true });
   state.kick = { slug: 'testkick', name: 'TestKick', chatroomId: 555, channelId: 777 };
   const ov = createOverlayServer({
     overlayDir: path.join(__dirname, '..', 'src', 'overlays'), mediaDir: OUT,
-    getConfig: (n) => n === 'chat' ? state.chatOverlay : n === 'alerts' ? { ...state.alerts, masterVolume: 0.8 } : n === 'packs' ? { cards: state.packs.cards, cardsPerPack: 3, accent: '#3DD9C1' } : undefined
+    getConfig: (n) => n === 'chat' ? { ...state.chatOverlay, kickOn: !!(state.kick && state.kick.slug) } : n === 'alerts' ? { ...state.alerts, masterVolume: 0.8 } : n === 'packs' ? { cards: state.packs.cards, cardsPerPack: 3, accent: '#3DD9C1' } : undefined
   });
   await ov.listen(0);
   const port = ov.server.address().port;
@@ -151,7 +151,8 @@ fs.mkdirSync(OUT, { recursive: true });
 
   // Kick chat and alerts
   check(await page.locator('#dashChat .chatline:has-text("hello from kick")').count() === 1, 'kick chat shows');
-  check(await page.locator('#dashChat .chatline:has-text("hello from kick") .bdg:has-text("KICK")').count() === 1, 'kick tag');
+  check(await page.locator('#dashChat .chatline:has-text("hello from kick") svg.pf[aria-label="Kick"]').count() === 1, 'kick icon');
+  check(await page.locator('#dashChat .chatline:has-text("new overlay looks so good") svg.pf[aria-label="Twitch"]').count() === 1, 'twitch icon');
   check(await page.locator('#dashChat img.e[src*="files.kick.com"]').count() === 1, 'kick emote');
   check(await page.locator('#dashChat .chatline.event:has-text("KickGifter gifted 2 subs")').count() === 1, 'kick gift alert in feed');
   check((await page.evaluate(() => window.__sent)).filter(x => x.includes('Follow me everywhere')).length === 1, 'bot did not answer the Kick !socials on Twitch');

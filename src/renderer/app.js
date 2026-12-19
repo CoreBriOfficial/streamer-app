@@ -13,6 +13,10 @@ const THEMES = {
   grape: { label: 'Grape', bg: '#120E19', side: '#181221', panel: '#1D1628', panel2: '#251C33', text: '#EEE9F5', soft: '#A99FBA', accent: '#C79BFF', border: '#2E2440', border2: '#3A2E50', field: '#120E19' }
 };
 
+const PF_ICON = {
+  twitch: '<svg class="pf" viewBox="0 0 16 16" role="img" aria-label="Twitch"><title>Twitch</title><rect width="16" height="16" rx="4" fill="#9146FF"/><text x="8" y="12" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="800" font-size="11" fill="#fff">T</text></svg>',
+  kick: '<svg class="pf" viewBox="0 0 16 16" role="img" aria-label="Kick"><title>Kick</title><rect width="16" height="16" rx="4" fill="#53FC18"/><text x="8" y="12" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="800" font-size="11" fill="#0B0B0B">K</text></svg>'
+};
 function brandHtml(name) {
   const words = String(name || 'Hearth Live').split(' ');
   const last = words.length > 1 ? ' <span class="brand-accent">' + esc(words.pop()) + '</span>' : '';
@@ -452,12 +456,13 @@ const App = {
     const body = (m.pieces || [{ type: 'text', text: m.text }]).map(p => p.type === 'emote'
       ? `<img class="e" alt="${esc(p.text)}" title="${esc(p.text)}" src="${esc(p.url || `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(p.id)}/default/dark/1.0`)}">`
       : esc(p.text)).join('');
-    const plat = m.platform === 'kick' ? '<span class="bdg" style="background:#53FC18">KICK</span>' : '';
+    // Platform icons show once Kick is connected, so you can tell the two chats apart.
+    const plat = this.S.kick && this.S.kick.slug ? (PF_ICON[m.platform] || PF_ICON.twitch) : '';
     return `<div class="chatline${m.self ? ' self' : ''}" data-id="${esc(m.id)}">${plat}${badges}<span class="n" style="color:${esc(color)}">${esc(m.name)}</span>${m.action ? ' ' : ': '}<span${m.action ? ` style="color:${esc(color)}"` : ''}>${body}</span></div>`;
   },
 
   eventText(ev) {
-    return this.eventTextBase(ev) + (ev.platform === 'kick' ? ' <span class="small" style="color:#53FC18">on Kick</span>' : '');
+    return (this.S.kick && this.S.kick.slug ? (PF_ICON[ev.platform] || PF_ICON.twitch) : '') + this.eventTextBase(ev);
   },
   eventTextBase(ev) {
     switch (ev.kind) {

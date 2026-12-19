@@ -10,6 +10,7 @@
   .m { background: var(--bg); border-radius: var(--radius); padding: .4em .65em; line-height: 1.35; word-wrap: break-word; max-width: 100%; box-sizing: border-box; transition: opacity .6s, transform .6s; }
   .m .n { font-weight: 700; }
   .m img.e { height: 1.5em; vertical-align: -.4em; }
+  svg.pf { width: 1em; height: 1em; vertical-align: -.15em; margin-right: .35em; }
   .bdg { font-size: .55em; font-weight: 800; border-radius: 4px; padding: .1em .35em; margin-right: .35em; color: #0E0F13; vertical-align: .2em; }
   .m.hl { box-shadow: 0 0 0 2px var(--accent, #3DD9C1) inset; }
   .m.out { opacity: 0; transform: translateX(-12px); }
@@ -51,12 +52,16 @@
     document.getElementById('customCss').textContent = cfg.customCss || '';
   }
 
+  const PF_ICON = {
+    twitch: '<svg class="pf" viewBox="0 0 16 16" role="img" aria-label="Twitch"><title>Twitch</title><rect width="16" height="16" rx="4" fill="#9146FF"/><text x="8" y="12" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="800" font-size="11" fill="#fff">T</text></svg>',
+    kick: '<svg class="pf" viewBox="0 0 16 16" role="img" aria-label="Kick"><title>Kick</title><rect width="16" height="16" rx="4" fill="#53FC18"/><text x="8" y="12" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="800" font-size="11" fill="#0B0B0B">K</text></svg>'
+  };
   function render(m) {
     const color = cfg.useNameColors !== false && m.color ? m.color : '#7FB7FF';
     const badges = cfg.showBadges !== false ? Object.keys(m.badges || {}).map(b => BADGE[b] ? `<span class="bdg" style="background:${BADGE[b][1]}">${BADGE[b][0]}</span>` : '').join('') : '';
     const body = (m.pieces || [{ type: 'text', text: m.text }]).map(p => p.type === 'emote'
       ? `<img class="e" alt="" src="${OV.esc(p.url || `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(p.id)}/default/dark/2.0`)}">` : OV.esc(p.text)).join('');
-    const plat = m.platform === 'kick' && cfg.markKick !== false ? '<span class="bdg" style="background:#53FC18">KICK</span>' : '';
+    const plat = cfg.kickOn && cfg.markKick !== false ? (PF_ICON[m.platform] || PF_ICON.twitch) : '';
     return `${plat}${badges}<span class="n" style="color:${OV.esc(color)}">${OV.esc(m.name)}</span>${m.action ? ' ' : ': '}${body}`;
   }
 

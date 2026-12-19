@@ -27,7 +27,7 @@ You never type your Twitch password into the app.
 1. Go to **Settings › Kick**.
 2. Type your Kick username and click **Connect**. No Kick login is needed.
 
-Kick chat shows in the same chat as Twitch with a green **KICK** tag. Kick subs, gifted subs and hosts play your normal alerts.
+Kick chat shows in the same chat as Twitch, with a Twitch or Kick icon on each message so you can tell them apart. Kick subs, gifted subs and hosts play your normal alerts.
 
 ---
 
