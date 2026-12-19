@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat overlay</title>
+<style>
+  :root { --font: Inter, "Segoe UI", sans-serif; --size: 18px; --bg: rgba(14,15,19,.8); --text: #ECEDEF; --radius: 12px; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  #list { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; padding: 12px; box-sizing: border-box; font-family: var(--font); font-size: var(--size); color: var(--text); }
+  .m { background: var(--bg); border-radius: var(--radius); padding: .4em .65em; line-height: 1.35; word-wrap: break-word; max-width: 100%; box-sizing: border-box; transition: opacity .6s, transform .6s; }
+  .m .n { font-weight: 700; }
+  .m img.e { height: 1.5em; vertical-align: -.4em; }
+  .bdg { font-size: .55em; font-weight: 800; border-radius: 4px; padding: .1em .35em; margin-right: .35em; color: #0E0F13; vertical-align: .2em; }
+  .m.hl { box-shadow: 0 0 0 2px var(--accent, #3DD9C1) inset; }
+  .m.out { opacity: 0; transform: translateX(-12px); }
+  .style-clean .m { text-shadow: 0 1px 3px #000, 0 0 2px #000; padding: .15em .2em; }
+  .style-neon .m { box-shadow: 0 0 0 1px rgba(199,155,255,.6) inset, 0 0 18px rgba(199,155,255,.25); }
+  .anim-slide .m.new { animation: slide .35s ease-out both; }
+  .anim-fade .m.new { animation: fade .4s ease-out both; }
+  .anim-pop .m.new { animation: pop .3s cubic-bezier(.3,1.6,.6,1) both; }
+  @keyframes slide { from { opacity: 0; transform: translateX(-24px); } }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes pop { from { opacity: 0; transform: scale(.85); } }
+</style>
+</head>
+<body>
+<div id="list"></div>
+<script src="/overlay/common.js"></script>
+<script>
+(async function () {
+  const BADGE = { broadcaster: ['HOST', '#E5484D'], moderator: ['MOD', '#3DD9C1'], vip: ['VIP', '#FF8FA3'], subscriber: ['SUB', '#C79BFF'], founder: ['SUB', '#C79BFF'] };
+  const list = document.getElementById('list');
+  const preview = OV.params.get('preview') === '1';
+  let cfg = {};
+
+  async function loadConfig() {
+    cfg = await OV.config('chat');
+    const r = document.documentElement.style;
+    r.setProperty('--font', `"${cfg.font || 'Inter'}", "Segoe UI", sans-serif`);
+    r.setProperty('--size', (cfg.size || 18) + 'px');
+    r.setProperty('--bg', OV.rgba(cfg.bg || '#0E0F13', cfg.bgOpacity ?? 0.8));
+    r.setProperty('--text', cfg.textColor || '#ECEDEF');
+    r.setProperty('--radius', (cfg.radius ?? 12) + 'px');
+    document.body.className = 'style-' + (cfg.style || 'bubbles') + ' anim-' + (cfg.animation || 'slide');
+  }
+
+  function render(m) {
+    const color = cfg.useNameColors !== false && m.color ? m.color : '#7FB7FF';
+    const badges = cfg.showBadges !== false ? Object.keys(m.badges || {}).map(b => BADGE[b] ? `<span class="bdg" style="background:${BADGE[b][1]}">${BADGE[b][0]}</span>` : '').join('') : '';
+    const body = (m.pieces || [{ type: 'text', text: m.text }]).map(p => p.type === 'emote'
+      ? `<img class="e" alt="" src="https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(p.id)}/default/dark/2.0">` : OV.esc(p.text)).join('');
+    return `${badges}<span class="n" style="color:${OV.esc(color)}">${OV.esc(m.name)}</span>${m.action ? ' ' : ': '}${body}`;
+  }
+
+  function add(html, id, login, highlight) {
+    const el = document.createElement('div');
+    el.className = 'm new' + (highlight ? ' hl' : '');
+    el.dataset.id = id || ''; el.dataset.login = login || '';
+    el.innerHTML = html;
+    list.appendChild(el);
+    while (list.children.length > 40) list.firstChild.remove();
+    const fade = Number(cfg.fadeAfter) || 0;
+    if (fade && !preview) setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 700); }, fade * 1000);
+  }
+
+  await loadConfig();
+  OV.listen('chat', async (d) => {
+    if (d.type === 'config') return loadConfig();
+    if (d.type === 'clear') {
+      for (const el of Array.from(list.children)) if ((d.id && el.dataset.id === d.id) || (d.login && el.dataset.login === d.login) || (!d.id && !d.login)) el.remove();
+      return;
+    }
+    if (d.type === 'highlight') return add(`<span class="n" style="color:#3DD9C1">${OV.esc(d.user)}</span>: ${OV.esc(d.text)}`, '', '', true);
+    if (d.type === 'msg') add(render(d.msg), d.msg.id, d.msg.login, cfg.highlightRedeems !== false && (d.msg.rewardId || d.msg.highlighted));
+  });
+
+  if (preview) {
+    const s = [['nightowl', '#F5B544', { subscriber: '1' }, 'that play was clean'], ['pixelpal', '#FF8FA3', { vip: '1' }, 'new overlay looks so good'], ['viewer_one', '#7FB7FF', { moderator: '1' }, 'welcome in everyone!'], ['newbie42', '#8FE3A1', {}, 'first time here, hi!']];
+    for (const [n, c, b, t] of s) add(render({ name: n, color: c, badges: b, text: t }), '', n, false);
+  }
+})();
+</script>
+</body>
+</html>

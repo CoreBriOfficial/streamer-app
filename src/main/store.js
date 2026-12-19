@@ -1,0 +1,118 @@
+'use strict';
+// Simple JSON settings store. Pure Node so it can be tested without Electron.
+const fs = require('fs');
+const path = require('path');
+
+const DEFAULTS = {
+  twitch: { clientId: '', user: null },
+  commands: [
+    { id: 'c1', name: '!socials', aliases: ['!links'], reply: 'Follow me everywhere: [add your links in Commands]', perm: 'everyone', userCd: 30, globalCd: 10, enabled: true },
+    { id: 'c2', name: '!discord', aliases: [], reply: 'Join the community: [add your Discord invite in Commands]', perm: 'everyone', userCd: 30, globalCd: 10, enabled: true },
+    { id: 'c3', name: '!lurk', aliases: [], reply: '{user} is lurking. Enjoy the stream!', perm: 'everyone', userCd: 60, globalCd: 0, enabled: true },
+    { id: 'c4', name: '!so', aliases: ['!shoutout'], reply: 'Go check out {target} at twitch.tv/{target}!', perm: 'mods', userCd: 5, globalCd: 5, enabled: true }
+  ],
+  builtins: { uptime: true, commandsList: true, cards: true },
+  timers: [
+    { id: 't1', name: 'Follow reminder', message: 'Enjoying the stream? Hit follow so you know when I go live!', minutes: 15, minLines: 10, enabled: false }
+  ],
+  chatOverlay: {
+    style: 'bubbles', font: 'Inter', size: 18, bg: '#0E0F13', bgOpacity: 0.8, radius: 12,
+    textColor: '#ECEDEF', showBadges: true, useNameColors: true, highlightRedeems: true,
+    fadeAfter: 30, animation: 'slide', hideCommands: true, hideBots: true, hiddenUsers: 'nightbot, streamelements, moobot'
+  },
+  alerts: {
+    follow: { enabled: true, message: '{user} just followed!', duration: 5, sound: '', volume: 0.7 },
+    sub: { enabled: true, message: '{user} subscribed!', duration: 6, sound: '', volume: 0.7 },
+    resub: { enabled: true, message: '{user} resubscribed for {months} months!', duration: 6, sound: '', volume: 0.7 },
+    gift: { enabled: true, message: '{user} gifted {amount} subs!', duration: 6, sound: '', volume: 0.7 },
+    raid: { enabled: true, message: '{user} is raiding with {amount} viewers!', duration: 8, sound: '', volume: 0.8 },
+    bits: { enabled: true, message: '{user} cheered {amount} bits!', duration: 5, sound: '', volume: 0.7 },
+    redeem: { enabled: true, message: '{user} redeemed {reward}', duration: 5, sound: '', volume: 0.7 },
+    style: { accent: '#3DD9C1', bg: '#12141A', text: '#ECEDEF', animation: 'slide' }
+  },
+  rewardLinks: {},
+  packs: {
+    rewardId: '', cardsPerPack: 3,
+    cards: [
+      { id: 'k1', name: 'Common Slime', rarity: 'common', image: '' },
+      { id: 'k2', name: 'Forest Sprite', rarity: 'common', image: '' },
+      { id: 'k3', name: 'Stone Golem', rarity: 'uncommon', image: '' },
+      { id: 'k4', name: 'Storm Hawk', rarity: 'rare', image: '' },
+      { id: 'k5', name: 'Holo Dragon', rarity: 'legendary', image: '' }
+    ],
+    collections: {}
+  },
+  discord: {
+    webhook: '', ping: '@everyone', delayMin: 1, goLiveEnabled: true,
+    message: '{channel} is live! Come hang out 👇', embedColor: '#3DD9C1', showPreview: true, lastPostId: ''
+  },
+  schedule: {
+    timezone: 'ET', look: 'bold', accent: '#3DD9C1',
+    days: [
+      { day: 'Mon', on: true, time: '7:00 PM', what: '' },
+      { day: 'Tue', on: false, time: '', what: '' },
+      { day: 'Wed', on: true, time: '7:00 PM', what: '' },
+      { day: 'Thu', on: false, time: '', what: '' },
+      { day: 'Fri', on: true, time: '8:00 PM', what: '' },
+      { day: 'Sat', on: true, time: '2:00 PM', what: '' },
+      { day: 'Sun', on: false, time: '', what: '' }
+    ]
+  },
+  appearance: { theme: 'midnight', custom: null },
+  settings: { overlayPort: 17800, onlyAlertWhenLive: false, masterVolume: 0.8 },
+  stats: { chatters: {} }
+};
+
+function deepMerge(base, extra) {
+  if (Array.isArray(base)) return Array.isArray(extra) ? extra : base;
+  if (base && typeof base === 'object') {
+    const out = { ...base };
+    if (extra && typeof extra === 'object' && !Array.isArray(extra)) {
+      for (const k of Object.keys(extra)) out[k] = k in base ? deepMerge(base[k], extra[k]) : extra[k];
+    }
+    return out;
+  }
+  return extra === undefined ? base : extra;
+}
+
+class Store {
+  constructor(file) {
+    this.file = file;
+    this.data = structuredClone(DEFAULTS);
+    this.timer = null;
+    try {
+      if (fs.existsSync(file)) this.data = deepMerge(structuredClone(DEFAULTS), JSON.parse(fs.readFileSync(file, 'utf8')));
+    } catch (e) {
+      // Keep a copy of an unreadable file instead of losing it.
+      try { fs.copyFileSync(file, file + '.broken-' + Date.now()); } catch (_) {}
+    }
+  }
+  get(key) {
+    if (!key) return this.data;
+    return key.split('.').reduce((o, k) => (o == null ? undefined : o[k]), this.data);
+  }
+  set(key, value) {
+    const parts = key.split('.');
+    let o = this.data;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (o[parts[i]] == null || typeof o[parts[i]] !== 'object') o[parts[i]] = {};
+      o = o[parts[i]];
+    }
+    o[parts[parts.length - 1]] = value;
+    this.saveSoon();
+    return value;
+  }
+  saveSoon() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.saveNow(), 300);
+  }
+  saveNow() {
+    clearTimeout(this.timer);
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const tmp = this.file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2));
+    fs.renameSync(tmp, this.file);
+  }
+}
+
+module.exports = { Store, DEFAULTS, deepMerge };

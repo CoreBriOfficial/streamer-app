@@ -1,0 +1,448 @@
+'use strict';
+/* global api, TwitchClient, BotKit, IRC */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fill = (tpl, vars) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined && vars[k] !== null ? vars[k] : m));
+const uid = () => Math.random().toString(36).slice(2, 9);
+
+const THEMES = {
+  midnight: { label: 'Midnight', bg: '#0E0F13', side: '#14161C', panel: '#171920', panel2: '#1D1F28', text: '#ECEDEF', soft: '#A0A4AE', accent: '#3DD9C1', border: '#262934', border2: '#2F3240', field: '#0E0F13' },
+  daylight: { label: 'Daylight', bg: '#F4F5F7', side: '#FFFFFF', panel: '#FFFFFF', panel2: '#F0F1F4', text: '#16181D', soft: '#5B6070', accent: '#2563EB', border: '#E2E4EA', border2: '#D4D7DF', field: '#FFFFFF' },
+  grape: { label: 'Grape', bg: '#120E19', side: '#181221', panel: '#1D1628', panel2: '#251C33', text: '#EEE9F5', soft: '#A99FBA', accent: '#C79BFF', border: '#2E2440', border2: '#3A2E50', field: '#120E19' },
+  ember: { label: 'Ember', bg: '#14100D', side: '#1A1511', panel: '#201A15', panel2: '#29211A', text: '#F3EDE6', soft: '#B3A797', accent: '#F5B544', border: '#352B22', border2: '#43372B', field: '#14100D' }
+};
+
+function hexToRgb(h) { const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(h || ''); return m ? [1, 2, 3].map(i => parseInt(m[i], 16)) : [0, 0, 0]; }
+function luminance(h) { return hexToRgb(h).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); }
+function contrast(a, b) { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+function mix(h1, h2, t) { const a = hexToRgb(h1), b = hexToRgb(h2); return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join(''); }
+
+const BADGE = { broadcaster: ['HOST', '#E5484D'], moderator: ['MOD', '#3DD9C1'], vip: ['VIP', '#FF8FA3'], subscriber: ['SUB', '#C79BFF'], founder: ['SUB', '#C79BFF'] };
+
+const App = {
+  cfg: null, S: null, tw: null, bot: null, page: 'dashboard',
+  chat: [], events: [], queue: [], session: { followers: 0, subs: 0, bits: 0, redeems: 0, since: Date.now() },
+  overlay: {}, update: null, pages: {}, actions: {}, timers: [], loginCancelled: false,
+
+  // ---------- storage ----------
+  async save(key, value) {
+    const parts = key.split('.');
+    let o = this.S;
+    for (let i = 0; i < parts.length - 1; i++) { if (o[parts[i]] == null || typeof o[parts[i]] !== 'object') o[parts[i]] = {}; o = o[parts[i]]; }
+    o[parts[parts.length - 1]] = value;
+    await api.set(key, value);
+  },
+  get(key) { return key.split('.').reduce((o, k) => (o == null ? undefined : o[k]), this.S); },
+
+  toast(msg, err) {
+    const t = $('#toast');
+    t.textContent = msg; t.className = 'toast' + (err ? ' err' : '');
+    clearTimeout(this.toastT); this.toastT = setTimeout(() => t.classList.add('hidden'), err ? 7000 : 3500);
+  },
+
+  applyTheme() {
+    const ap = this.S.appearance || {};
+    const base = { ...(THEMES[ap.theme] || THEMES.midnight), ...(ap.custom || {}) };
+    const r = document.documentElement.style;
+    r.setProperty('--bg', base.bg); r.setProperty('--side', base.side); r.setProperty('--panel', base.panel);
+    r.setProperty('--panel2', base.panel2); r.setProperty('--text', base.text); r.setProperty('--text2', mix(base.text, base.bg, 0.1));
+    r.setProperty('--soft', base.soft); r.setProperty('--accent', base.accent); r.setProperty('--border', base.border);
+    r.setProperty('--border2', base.border2); r.setProperty('--field', base.field || base.bg);
+    r.setProperty('--accent-soft', mix(base.panel, base.accent, 0.12)); r.setProperty('--accent-line', mix(base.panel, base.accent, 0.35));
+    r.setProperty('--accent-light', luminance(base.bg) > 0.5 ? mix(base.accent, '#000000', 0.25) : mix(base.accent, '#ffffff', 0.35));
+    r.setProperty('--accent-text', contrast(base.accent, '#0B0B0B') > contrast(base.accent, '#FFFFFF') ? '#0B1F1B' : '#FFFFFF');
+    const light = luminance(base.bg) > 0.5;
+    r.setProperty('--gold', light ? '#A86A00' : '#F5B544');
+    r.setProperty('--gold-soft', mix(base.panel, '#F5B544', light ? 0.14 : 0.07)); r.setProperty('--gold-line', mix(base.panel, '#F5B544', 0.3));
+    r.setProperty('--red-soft', mix(base.panel, '#E5484D', 0.12)); r.setProperty('--red-line', mix(base.panel, '#E5484D', 0.4));
+    r.setProperty('--red-text', light ? '#B42318' : '#FF9A9E');
+  },
+
+  // ---------- start ----------
+  async boot() {
+    this.cfg = await api.config();
+    this.S = await api.get();
+    this.applyTheme();
+    this.overlay = await api.overlayInfo();
+    this.tw = new TwitchClient(api);
+    this.bot = new BotKit.Bot(() => ({
+      commands: this.S.commands, builtins: this.S.builtins, packs: this.S.packs,
+      stream: this.tw.stream, channel: this.tw.user ? this.tw.user.name : ''
+    }));
+    this.bindGlobal();
+    const clientId = this.clientId();
+    if (!clientId) return this.renderSetup();
+    let ok = false;
+    try { ok = await this.tw.load(clientId); } catch (e) { console.warn(e); }
+    if (!ok) return this.renderLogin();
+    this.startSession();
+  },
+
+  clientId() { return String((this.S.twitch && this.S.twitch.clientId) || this.cfg.twitchClientId || '').trim(); },
+
+  renderSetup() {
+    $('#root').innerHTML = `<div class="center"><div class="card onboard">
+      <div class="brand">${esc(this.cfg.appName)} <span class="tag beta">BETA</span></div>
+      <h1>One-time setup</h1>
+      <div class="sub">The app needs a Twitch Client ID to talk to Twitch. It takes about two minutes and is free.</div>
+      <ol class="ol">
+        <li>Open the <a href="#" data-act="open" data-url="https://dev.twitch.tv/console/apps/create">Twitch Developer Console</a> and log in.</li>
+        <li>Name: anything, like <code>${esc(this.cfg.appName)} Beta</code>.</li>
+        <li>OAuth Redirect URL: <code>http://localhost</code></li>
+        <li>Category: <b>Application Integration</b>.</li>
+        <li>Client Type: <b>Public</b>. Then click Create.</li>
+        <li>Click <b>Manage</b> on the new app and copy the <b>Client ID</b>.</li>
+      </ol>
+      <label class="f">Client ID<input class="i" id="cid" placeholder="Paste the Client ID here" autocomplete="off"></label>
+      <div class="btns"><button class="btn primary" data-act="saveClientId">Continue</button></div>
+    </div></div>`;
+  },
+
+  renderLogin(errMsg) {
+    $('#root').innerHTML = `<div class="center"><div class="card onboard">
+      <div class="brand">${esc(this.cfg.appName)} <span class="tag beta">BETA</span></div>
+      <h1>Log in with Twitch</h1>
+      <div class="sub">You'll get a short code, then approve the app on Twitch. Chat, alerts, commands and channel points all use this login.</div>
+      ${errMsg ? `<div class="bad small">${esc(errMsg)}</div>` : ''}
+      <div id="loginBox"><div class="btns"><button class="btn primary" data-act="login">Log in with Twitch</button>
+      <button class="btn" data-act="changeClientId">Change Client ID</button></div></div>
+    </div></div>`;
+  },
+
+  async doLogin() {
+    const box = $('#loginBox');
+    this.loginCancelled = false;
+    let dev;
+    try { dev = await this.tw.startLogin(); } catch (e) { return this.renderLogin(e.message); }
+    box.innerHTML = `<div class="muted">Your code</div><div class="code-big">${esc(dev.user_code)}</div>
+      <div class="sub">Click below, check the code matches, then press <b>Authorize</b>. This page continues by itself.</div>
+      <div class="btns"><button class="btn primary" data-act="open" data-url="${esc(dev.verification_uri)}">Open Twitch</button>
+      <button class="btn" data-act="cancelLogin">Cancel</button></div>
+      <div class="muted">Waiting for you to approve…</div>`;
+    api.open(dev.verification_uri);
+    try {
+      await this.tw.pollLogin(dev, () => this.loginCancelled);
+      this.startSession();
+    } catch (e) {
+      if (e.message !== 'cancelled') this.renderLogin(e.message); else this.renderLogin();
+    }
+  },
+
+  startSession() {
+    const tw = this.tw;
+    tw.on('chat', (m) => this.onChat(m));
+    tw.on('event', (e) => this.onEvent(e));
+    tw.on('clear', (c) => api.emit('chat', { type: 'clear', ...c }));
+    tw.on('stream', (st, was) => { if (st.live !== was) this.renderShell(true); this.call('onStream'); });
+    tw.on('chatState', () => this.renderStatus());
+    tw.on('esState', () => this.renderStatus());
+    tw.on('warning', (w) => { this.warning = w; this.call('onWarning'); });
+    tw.on('online', () => this.onOnline());
+    tw.on('offline', () => this.onOffline());
+    tw.start();
+    tw.refreshStream().catch(() => {});
+    this.timers.push(setInterval(() => tw.refreshStream().catch(() => {}), 60000));
+    this.timers.push(setInterval(() => this.runTimers(), 30000));
+    this.renderShell();
+    this.go(this.page);
+    api.checkUpdate().then(u => { if (u && u.available) { this.update = u; this.renderShell(true); this.call('onUpdate'); } }).catch(() => {});
+    if (this.overlay.error) this.toast(this.overlay.error, true);
+  },
+
+  // ---------- layout ----------
+  NAV: [['dashboard', 'Dashboard'], ['live', 'Live'], ['commands', 'Commands'], ['chatoverlay', 'Chat overlay'], ['points', 'Channel points'], ['widgets', 'Widgets'], ['discord', 'Discord'], ['schedule', 'Schedule'], ['settings', 'Settings']],
+
+  renderShell(keepMain) {
+    const u = this.tw.user || {};
+    const nav = `<nav class="side" aria-label="Main">
+      <div class="brand">${esc(this.cfg.appName)} <span class="tag beta">BETA</span></div>
+      ${this.NAV.map(([k, l]) => `<a href="#" data-page="${k}" class="${this.page === k ? 'on' : ''}">${l}${k === 'live' && this.tw.stream.live ? ' <span class="tag live">LIVE</span>' : ''}</a>`).join('')}
+      <div class="side-foot">
+        ${this.update ? `<a href="#" class="update-chip" data-page="settings"><span class="dot"></span>Update available</a>` : ''}
+        <div class="me">${u.image ? `<img src="${esc(u.image)}" alt="">` : ''}<div><div>${esc(u.name || '')}</div><div class="muted" id="connStatus"></div></div></div>
+      </div></nav>`;
+    if (keepMain && $('main')) { $('nav.side').outerHTML = nav; }
+    else $('#root').innerHTML = `<div id="app">${nav}<main id="main"></main></div>`;
+    this.renderStatus();
+  },
+
+  renderStatus() {
+    const el = $('#connStatus');
+    if (!el) return;
+    const c = this.tw.chatState, e = this.tw.esState;
+    el.innerHTML = c === 'connected' && e === 'connected' ? '<span class="ok">● Connected</span>'
+      : c === 'error' ? '<span class="bad">● Login expired</span>' : '<span class="warn">● Connecting…</span>';
+    this.call('onStatus');
+  },
+
+  go(page) {
+    if (!this.pages[page]) page = 'dashboard';
+    const prev = this.pages[this.page];
+    if (prev && prev.unmount) prev.unmount();
+    this.page = page;
+    $$('nav.side a[data-page]').forEach(a => a.classList.toggle('on', a.dataset.page === page));
+    const main = $('#main');
+    main.innerHTML = this.pages[page].render();
+    main.scrollTop = 0;
+    if (this.pages[page].mount) this.pages[page].mount(main);
+  },
+
+  rerender() { const main = $('#main'); const y = main.scrollTop; this.go(this.page); main.scrollTop = y; },
+
+  call(hook, ...a) { const p = this.pages[this.page]; if (p && p[hook]) { try { p[hook](...a); } catch (e) { console.error(e); } } },
+
+  bindGlobal() {
+    document.addEventListener('click', (e) => {
+      const nav = e.target.closest('[data-page]');
+      if (nav) { e.preventDefault(); return this.go(nav.dataset.page); }
+      const el = e.target.closest('[data-act]');
+      if (!el) return;
+      if (el.tagName === 'A') e.preventDefault();
+      const fn = this.actions[el.dataset.act];
+      if (fn) Promise.resolve(fn.call(this, el, e)).catch(err => this.toast(err.message || String(err), true));
+    });
+    // data-bind="path" saves form fields straight to settings
+    const onField = (e) => {
+      const el = e.target.closest('[data-bind]');
+      if (!el) return;
+      let v = el.type === 'checkbox' ? el.checked : el.value;
+      if (el.type === 'number' || el.type === 'range' || el.dataset.num !== undefined) v = Number(v);
+      this.save(el.dataset.bind, v).then(() => this.call('onBind', el.dataset.bind, v, e.type));
+    };
+    document.addEventListener('change', onField);
+    document.addEventListener('input', (e) => { if (e.target.matches('[data-bind][data-live]')) onField(e); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.matches('[data-enter]')) { e.preventDefault(); const fn = this.actions[e.target.dataset.enter]; if (fn) fn.call(this, e.target, e); }
+    });
+  },
+
+  // ---------- chat & events ----------
+  overlayAllows(m) {
+    const o = this.S.chatOverlay;
+    if (o.hideCommands && m.text.startsWith('!')) return false;
+    const hidden = String(o.hiddenUsers || '').toLowerCase().split(/[,\s]+/).filter(Boolean);
+    if (hidden.includes(m.login.toLowerCase())) return false;
+    if (o.hideBots && m.isBot) return false;
+    return true;
+  },
+
+  onChat(m) {
+    this.chat.push(m); if (this.chat.length > 300) this.chat.shift();
+    const st = this.S.stats.chatters; st[m.login] = (st[m.login] || 0) + 1;
+    if (m.bits) this.onEvent({ kind: 'bits', user: m.name, amount: m.bits, fromChat: true });
+    if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
+    this.call('onChat', m);
+    const reply = this.bot.handle(m);
+    if (reply) this.sayAsBot(reply);
+  },
+
+  sayAsBot(text) {
+    if (!this.tw.say(text)) return;
+    const u = this.tw.user;
+    const m = { kind: 'chat', id: 'self-' + uid(), login: u.login, name: u.name, color: '', badges: { broadcaster: '1' }, text, pieces: [{ type: 'text', text }], isBot: true, self: true, isBroadcaster: true, isMod: true, time: Date.now() };
+    this.chat.push(m);
+    if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
+    this.call('onChat', m);
+  },
+
+  sendChat(text) {
+    text = String(text || '').trim();
+    if (!text) return;
+    if (!this.tw.say(text)) return this.toast('Chat is not connected yet.', true);
+    const u = this.tw.user;
+    const m = { kind: 'chat', id: 'self-' + uid(), login: u.login, name: u.name, color: '', badges: { broadcaster: '1' }, text, pieces: [{ type: 'text', text }], self: true, isBroadcaster: true, isMod: true, time: Date.now() };
+    this.chat.push(m);
+    if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
+    this.call('onChat', m);
+    const reply = this.bot.handle(m);
+    if (reply) setTimeout(() => this.sayAsBot(reply), 400);
+  },
+
+  onEvent(ev) {
+    ev.time = Date.now(); ev.id = uid();
+    this.events.unshift(ev); if (this.events.length > 200) this.events.pop();
+    if (ev.kind === 'follow') this.session.followers++;
+    if (ev.kind === 'sub' || ev.kind === 'resub') this.session.subs++;
+    if (ev.kind === 'gift') this.session.subs += ev.amount || 1;
+    if (ev.kind === 'bits') this.session.bits += ev.amount || 0;
+    if (ev.kind === 'redeem') { this.session.redeems++; this.handleRedeem(ev); }
+    else this.fireAlert(ev);
+    this.call('onEvent', ev);
+  },
+
+  fireAlert(ev, force) {
+    const a = this.S.alerts[ev.kind];
+    if (!a || (!a.enabled && !force)) return;
+    if (!force && this.S.settings.onlyAlertWhenLive && !this.tw.stream.live) return;
+    api.emit('alerts', {
+      kind: ev.kind, text: fill(a.message, { user: ev.user, amount: ev.amount, months: ev.months, reward: ev.reward, input: ev.input }),
+      sub: ev.input || ev.message || '', duration: a.duration, sound: a.sound, volume: a.volume
+    });
+  },
+
+  async handleRedeem(ev) {
+    const link = this.S.rewardLinks[ev.rewardId] || { action: 'alert', auto: false };
+    let handled = false;
+    if (link.action === 'pack') { this.openPackFor(ev.user, ev.login); handled = true; }
+    else if (link.action === 'alert') { this.fireAlert(ev); handled = true; }
+    else if (link.action === 'sound') {
+      const a = this.S.alerts.redeem;
+      if (link.sound) api.emit('alerts', { kind: 'sound', soundOnly: true, sound: link.sound, volume: a.volume });
+      handled = true;
+    } else if (link.action === 'highlight') {
+      api.emit('chat', { type: 'highlight', user: ev.user, text: ev.input || ev.reward });
+      handled = true;
+    }
+    if (handled && link.auto) {
+      try { await this.tw.setRedemption(ev.rewardId, ev.redemptionId, 'FULFILLED'); ev.done = true; return; }
+      catch { /* not our reward, leave it on Twitch's queue */ }
+    }
+    if (!ev.done && ev.status !== 'fulfilled') { this.queue.unshift(ev); this.call('onQueue'); }
+  },
+
+  openPackFor(user, login, test) {
+    const p = this.S.packs;
+    const cards = BotKit.openPack(p.cards, Math.max(1, Math.min(5, Number(p.cardsPerPack) || 3)));
+    if (!cards.length) return this.toast('Add some cards in Widgets first.', true);
+    if (!test && login) {
+      const col = p.collections[login] || (p.collections[login] = {});
+      for (const c of cards) col[c.id] = (col[c.id] || 0) + 1;
+      this.save('packs.collections', p.collections);
+    }
+    api.emit('packs', { user, cards });
+  },
+
+  async resolveRedeem(ev, status) {
+    try {
+      await this.tw.setRedemption(ev.rewardId, ev.redemptionId, status);
+    } catch (e) {
+      this.toast(e.status === 403 ? 'This reward was made on Twitch, so only Twitch can mark it done. It was removed from this list.' : e.message, e.status !== 403);
+    }
+    this.queue = this.queue.filter(q => q.id !== ev.id);
+    this.call('onQueue');
+  },
+
+  runTimers() {
+    const msgs = this.bot.dueTimers(this.S.timers, this.tw.stream.live);
+    msgs.forEach((m, i) => setTimeout(() => this.sayAsBot(m), i * 1500));
+  },
+
+  // ---------- Discord ----------
+  goLivePayload(ended) {
+    const d = this.S.discord, st = this.tw.stream, u = this.tw.user;
+    const link = 'https://twitch.tv/' + u.login;
+    const vars = { channel: u.name, title: st.title, game: st.game, link };
+    let ping = '', mentions = { parse: [] };
+    if (!ended) {
+      if (d.ping === '@everyone' || d.ping === '@here') { ping = d.ping; mentions = { parse: ['everyone'] }; }
+      else if (d.ping === 'role' && /^\d+$/.test(d.roleId || '')) { ping = `<@&${d.roleId}>`; mentions = { parse: [], roles: [d.roleId] }; }
+    }
+    const content = ended ? `${u.name} was live: ${st.title || ''}` : [ping, fill(d.message, vars)].filter(Boolean).join(' ');
+    const embed = {
+      title: (st.title || `${u.name} is live`).slice(0, 250), url: link,
+      description: ended ? 'Stream ended. Catch the next one!' : `Playing **${st.game || 'Just Chatting'}**`,
+      color: parseInt(String(d.embedColor || '#3DD9C1').slice(1), 16) || 0x3DD9C1,
+      footer: { text: 'twitch.tv/' + u.login }
+    };
+    if (!ended && d.showPreview && st.thumb) embed.image = { url: st.thumb + '?t=' + Date.now() };
+    return { content: content.slice(0, 1900), embeds: [embed], allowed_mentions: mentions };
+  },
+
+  async postGoLive() {
+    const d = this.S.discord;
+    if (!d.webhook) throw new Error('Add your Discord webhook link on the Discord page first.');
+    await this.tw.refreshStream().catch(() => {});
+    const r = await api.discordPost({ webhook: d.webhook, payload: this.goLivePayload(false) });
+    if (!r.ok) throw new Error('Discord said no: ' + ((r.data && r.data.message) || r.error || r.status));
+    if (r.data && r.data.id) await this.save('discord.lastPostId', r.data.id);
+    return r;
+  },
+
+  onOnline() {
+    this.renderShell(true);
+    const d = this.S.discord;
+    if (d.goLiveEnabled && d.webhook) {
+      setTimeout(() => this.postGoLive().then(() => this.toast('Going-live post sent to Discord.')).catch(e => this.toast(e.message, true)), Math.max(0, Number(d.delayMin) || 0) * 60000);
+    }
+    this.call('onStream');
+  },
+
+  async onOffline() {
+    this.renderShell(true);
+    const d = this.S.discord;
+    if (d.editOnEnd && d.webhook && d.lastPostId) {
+      await api.discordPost({ webhook: d.webhook, payload: this.goLivePayload(true), editId: d.lastPostId }).catch(() => {});
+    }
+    this.call('onStream');
+  },
+
+  // ---------- helpers used by pages ----------
+  chatLine(m) {
+    if (m.kind === 'event') return `<div class="chatline event">${esc(m.text)}</div>`;
+    const color = m.color || '#7FB7FF';
+    const badges = Object.keys(m.badges || {}).map(b => BADGE[b] ? `<span class="bdg" style="background:${BADGE[b][1]}">${BADGE[b][0]}</span>` : '').join('');
+    const body = (m.pieces || [{ type: 'text', text: m.text }]).map(p => p.type === 'emote'
+      ? `<img class="e" alt="${esc(p.text)}" title="${esc(p.text)}" src="https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(p.id)}/default/dark/1.0">`
+      : esc(p.text)).join('');
+    return `<div class="chatline${m.self ? ' self' : ''}" data-id="${esc(m.id)}">${badges}<span class="n" style="color:${esc(color)}">${esc(m.name)}</span>${m.action ? ' ' : ': '}<span${m.action ? ` style="color:${esc(color)}"` : ''}>${body}</span></div>`;
+  },
+
+  eventText(ev) {
+    switch (ev.kind) {
+      case 'follow': return `<b>${esc(ev.user)}</b> followed`;
+      case 'sub': return `<b>${esc(ev.user)}</b> subscribed`;
+      case 'resub': return `<b>${esc(ev.user)}</b> resubscribed for ${ev.months} months`;
+      case 'gift': return `<b>${esc(ev.user)}</b> gifted ${ev.amount} sub${ev.amount > 1 ? 's' : ''}${ev.recipient ? ' to ' + esc(ev.recipient) : ''}`;
+      case 'raid': return `<b>${esc(ev.user)}</b> raided with ${ev.amount} viewers`;
+      case 'bits': return `<b>${esc(ev.user)}</b> cheered ${ev.amount} bits`;
+      case 'redeem': return `<b>${esc(ev.user)}</b> redeemed ${esc(ev.reward)}${ev.input ? ` <span class="warn">“${esc(ev.input)}”</span>` : ''}`;
+      default: return esc(ev.kind);
+    }
+  },
+
+  overlayUrl(name) { return this.overlay.base ? `${this.overlay.base}/overlay/${name}` : ''; },
+
+  uptime() {
+    const s = this.tw.stream;
+    return s.live && s.startedAt ? BotKit.formatDuration(Date.now() - new Date(s.startedAt).getTime()) : 'Offline';
+  }
+};
+
+// ---------- shared actions ----------
+Object.assign(App.actions, {
+  open(el) { api.open(el.dataset.url); },
+  async copy(el) { await api.copy(el.dataset.text); this.toast('Copied. Paste it into an OBS Browser Source.'); },
+  async saveClientId() {
+    const v = $('#cid').value.trim();
+    if (!/^[a-z0-9]{20,40}$/i.test(v)) return this.toast('That does not look like a Twitch Client ID.', true);
+    await this.save('twitch.clientId', v);
+    this.tw.clientId = v;
+    this.renderLogin();
+  },
+  async changeClientId() { this.renderSetup(); $('#cid').value = this.clientId(); },
+  login() { this.doLogin(); },
+  cancelLogin() { this.loginCancelled = true; },
+  async logout() {
+    await this.tw.logout();
+    this.timers.forEach(clearInterval); this.timers = [];
+    location.reload();
+  },
+  sendChat(el) {
+    const input = el.tagName === 'INPUT' ? el : $('#' + el.dataset.input);
+    this.sendChat(input.value); input.value = ''; input.focus();
+  },
+  replay(el) { const ev = this.events.find(e => e.id === el.dataset.id); if (ev) this.fireAlert(ev, true); },
+  redeemDone(el) { const ev = this.queue.find(e => e.id === el.dataset.id); if (ev) this.resolveRedeem(ev, 'FULFILLED'); },
+  redeemRefund(el) { const ev = this.queue.find(e => e.id === el.dataset.id); if (ev) this.resolveRedeem(ev, 'CANCELED'); },
+  async redeemAll(el) { for (const ev of [...this.queue]) await this.resolveRedeem(ev, el.dataset.status); },
+  async checkUpdate() {
+    const u = await api.checkUpdate();
+    if (u && u.available) { this.update = u; this.renderShell(true); this.rerender(); }
+    else this.toast(u && u.reason ? u.reason : 'You have the latest version.');
+  },
+  downloadUpdate() { if (this.update) api.open(this.update.url); },
+  dismissUpdate() { this.updateDismissed = true; this.rerender(); }
+});
+
+window.addEventListener('DOMContentLoaded', () => App.boot().catch(e => { console.error(e); document.body.insertAdjacentHTML('beforeend', `<pre style="color:#FF9A9E;padding:20px">${esc(e.stack || e)}</pre>`); }));

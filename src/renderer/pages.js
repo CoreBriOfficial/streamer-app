@@ -1,0 +1,670 @@
+'use strict';
+/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit */
+
+const chk = (bind, on, label) => `<label class="chk"><input type="checkbox" data-bind="${bind}" ${on ? 'checked' : ''}>${label}</label>`;
+const inp = (bind, val, label, extra = '') => `<label class="f">${label}<input class="i" data-bind="${bind}" value="${esc(val)}" ${extra}></label>`;
+const sel = (bind, val, label, opts) => `<label class="f">${label}<select class="i" data-bind="${bind}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+const copyBtn = (url, label = 'Copy OBS link') => url ? `<button class="btn fill sm" data-act="copy" data-text="${esc(url)}">${label}</button>` : `<span class="bad small">Overlay server off</span>`;
+const SWATCHES = ['#3DD9C1', '#C79BFF', '#7FB7FF', '#F5B544', '#FF8FA3', '#E5484D'];
+
+function eventFeed(list, limit, actions = true) {
+  if (!list.length) return `<div class="empty">Nothing yet. Follows, subs, raids, bits and redemptions show up here.</div>`;
+  return list.slice(0, limit).map(ev => `<div class="item"><span class="dot" style="background:${{ follow: '#7FB7FF', raid: '#E5484D', bits: '#F5B544', redeem: '#3DD9C1' }[ev.kind] || '#C79BFF'}"></span>
+    <div class="grow"><div class="small">${App.eventText(ev)}</div><div class="muted">${new Date(ev.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div></div>
+    ${actions && ev.kind !== 'redeem' ? `<button class="btn sm" data-act="replay" data-id="${ev.id}">Replay</button>` : ''}</div>`).join('');
+}
+
+function queueList() {
+  if (!App.queue.length) return `<div class="empty">No redemptions waiting.</div>`;
+  return App.queue.map(ev => `<div class="item"><div class="grow"><div class="small">${App.eventText(ev)}</div></div>
+    <button class="btn sm ok-soft" data-act="redeemDone" data-id="${ev.id}">Done</button><button class="btn sm bad-soft" data-act="redeemRefund" data-id="${ev.id}">Refund</button></div>`).join('');
+}
+
+function chatPanel(id, height) {
+  return `<section class="card" style="min-height:${height}px;flex:1 1 320px" aria-label="Chat">
+    <div class="card-head"><h2>Chat</h2><span class="muted">More platforms coming soon</span></div>
+    <div class="chatbox" id="${id}">${App.chat.slice(-80).map(m => App.chatLine(m)).join('')}</div>
+    <div class="sendrow"><input class="i" id="${id}In" placeholder="Send a message" data-enter="sendChat" aria-label="Message">
+    <button class="btn primary" data-act="sendChat" data-input="${id}In">Send</button></div></section>`;
+}
+function appendChat(id, html) {
+  const box = document.getElementById(id);
+  if (!box) return;
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  box.insertAdjacentHTML('beforeend', html);
+  while (box.children.length > 150) box.firstChild.remove();
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+function scrollChat(id) { const b = document.getElementById(id); if (b) b.scrollTop = b.scrollHeight; }
+
+function updateBanner() {
+  const u = App.update;
+  if (!u || App.updateDismissed) return '';
+  return `<section class="banner" aria-label="Update available"><div style="flex:1 1 260px"><b>Version ${esc(u.version)} is ready</b>
+    <div class="muted">${App.tw.stream.live ? 'You are live. Update after your stream.' : "You're offline, so it's safe to update now."}</div></div>
+    <div class="btns"><button class="btn" data-act="dismissUpdate">Later</button><button class="btn primary" data-act="downloadUpdate">Download update</button></div></section>`;
+}
+
+// ====================== DASHBOARD ======================
+App.pages.dashboard = {
+  render() {
+    const tw = App.tw, st = tw.stream, d = App.S.discord;
+    return `${updateBanner()}
+    <div class="head"><div><h1>Dashboard</h1><div class="sub">Signed in with Twitch as ${esc(tw.user.name)}</div></div>
+      <div class="btns" id="dashPills">${this.pills()}</div></div>
+    <div class="row">
+      ${chatPanel('dashChat', 560)}
+      <div class="col grow2">
+        <div class="row">
+          <section class="card grow1"><div class="card-head"><h2>Channel points</h2><a href="#" data-page="points">Manage →</a></div>
+            <div class="item"><div class="grow">Waiting for you</div><b id="dashQueue">${App.queue.length}</b></div>
+            <div class="item"><div class="grow">Redeemed this session</div><b id="dashRedeems">${App.session.redeems}</b></div></section>
+          <section class="card grow1"><div class="card-head"><h2>Widgets for OBS</h2><a href="#" data-page="widgets">Widgets →</a></div>
+            <div class="item"><div class="grow">Chat overlay</div>${copyBtn(App.overlayUrl('chat'))}</div>
+            <div class="item"><div class="grow">Alerts</div>${copyBtn(App.overlayUrl('alerts'))}</div>
+            <div class="item"><div class="grow">Card Pack Opener</div>${copyBtn(App.overlayUrl('packs'))}</div></section>
+        </div>
+        <div class="row">
+          <section class="card grow1"><div class="card-head"><h2>Discord</h2><span class="small ${d.webhook ? 'ok' : 'warn'}">● ${d.webhook ? 'Webhook linked' : 'Not linked'}</span></div>
+            <div class="muted">Going-live post: ${d.goLiveEnabled ? 'On' : 'Off'}</div>
+            <div class="btns"><a href="#" class="btn" data-page="discord">Edit message</a></div></section>
+          <section class="card grow1"><div class="card-head"><h2>This week</h2><a href="#" data-page="schedule">Schedule →</a></div>
+            <div class="g4" style="grid-template-columns:repeat(7,minmax(0,1fr));gap:5px">${App.S.schedule.days.map(x => `<div class="item" style="flex-direction:column;gap:2px;padding:8px 2px;text-align:center"><span class="muted">${x.day}</span><b class="small ${x.on ? 'ok' : 'muted'}">${x.on ? esc(x.time.replace(':00', '')) : 'Off'}</b></div>`).join('')}</div></section>
+        </div>
+        <section class="card"><div class="card-head"><h2>Recent events</h2><a href="#" data-page="live">Live tab →</a></div><div id="dashEvents" class="col" style="gap:8px">${eventFeed(App.events, 5)}</div></section>
+        <section class="card gold"><b class="warn">Pro features are free during the beta</b><div class="muted">Pack opener, custom colors and future Pro widgets are unlocked for testers.</div></section>
+      </div>
+    </div>`;
+  },
+  pills() {
+    const tw = App.tw;
+    return `<span class="pill ${tw.chatState === 'connected' ? 'ok' : ''}">Chat: ${tw.chatState}</span>
+      <span class="pill ${tw.esState === 'connected' ? 'ok' : ''}">Events: ${tw.esState}</span>
+      <span class="pill ${tw.stream.live ? 'bad' : ''}">${tw.stream.live ? '● Live · ' + App.uptime() : 'Offline'}</span>`;
+  },
+  mount() { scrollChat('dashChat'); },
+  onChat(m) { appendChat('dashChat', App.chatLine(m)); },
+  onEvent(ev) {
+    appendChat('dashChat', `<div class="chatline event">${App.eventText(ev)}</div>`);
+    const el = $('#dashEvents'); if (el) el.innerHTML = eventFeed(App.events, 5);
+    this.onQueue();
+  },
+  onQueue() { const q = $('#dashQueue'); if (q) q.textContent = App.queue.length; const r = $('#dashRedeems'); if (r) r.textContent = App.session.redeems; },
+  onStatus() { const p = $('#dashPills'); if (p) p.innerHTML = this.pills(); },
+  onStream() { this.onStatus(); },
+  onUpdate() { App.rerender(); }
+};
+
+// ====================== LIVE ======================
+App.pages.live = {
+  filter: 'all', chatModes: null,
+  render() {
+    const st = App.tw.stream;
+    const tags = (st.tags || []).join(', ');
+    return `<div class="head"><div class="btns"><h1>Live</h1><span class="pill ${st.live ? 'bad' : ''}" id="liveAir">${st.live ? '● On air · ' + App.uptime() : 'Offline'}</span></div>
+      <div class="btns"><button class="btn fill" data-act="clip">Create clip</button><button class="btn fill" data-act="marker">Place marker</button></div></div>
+    <div class="g5" id="liveStats">${this.stats()}</div>
+    <div class="row">
+      <div class="col grow1" style="flex:1 1 280px">
+        <section class="card"><h2>Stream info</h2>
+          <label class="f">Title<input class="i" id="liveTitle" value="${esc(st.title)}" maxlength="140"></label>
+          <label class="f">Category<input class="i" id="liveGame" value="${esc(st.game)}" list="gameList" autocomplete="off"><datalist id="gameList"></datalist></label>
+          <label class="f">Tags (comma separated)<input class="i" id="liveTags" value="${esc(tags)}"></label>
+          <button class="btn primary" data-act="updateInfo">Update stream info</button>
+          ${App.S.discord.lastPostId ? '<div class="small ok">● Going-live post sent to Discord</div>' : ''}</section>
+        <section class="card"><h2>Chat modes</h2><div class="g2" id="chatModes">${this.modes()}</div>
+          <div class="muted">Changes apply on Twitch right away.</div></section>
+      </div>
+      ${chatPanel('liveChat', 620)}
+      <section class="card" style="flex:1.1 1 300px" aria-label="Recent events">
+        <h2>Recent events</h2>
+        <div class="chips" id="liveFilters">${['all', 'follow', 'sub', 'raid', 'bits', 'redeem'].map(f => `<button class="chip ${this.filter === f ? 'on' : ''}" data-act="liveFilter" data-f="${f}">${{ all: 'All', follow: 'Follows', sub: 'Subs', raid: 'Raids', bits: 'Bits', redeem: 'Points' }[f]}</button>`).join('')}</div>
+        <div class="col" style="gap:8px" id="liveEvents">${this.feed()}</div>
+        <div class="card-head" style="margin-top:6px"><h2>Waiting for you <span class="muted" id="liveQn">· ${App.queue.length}</span></h2>
+          <div class="btns"><button class="btn sm ok-soft" data-act="redeemAll" data-status="FULFILLED">All done</button><button class="btn sm bad-soft" data-act="redeemAll" data-status="CANCELED">Refund all</button></div></div>
+        <div class="col" style="gap:8px" id="liveQueue">${queueList()}</div>
+      </section>
+    </div>`;
+  },
+  stats() {
+    const st = App.tw.stream, s = App.session;
+    return [['Viewers', st.live ? st.viewers : '—'], ['Uptime', App.uptime()], ['New followers', s.followers], ['New subs', s.subs], ['Bits', s.bits]]
+      .map(([l, v]) => `<div class="stat"><span class="muted">${l}</span><b>${esc(v)}</b></div>`).join('');
+  },
+  modes() {
+    const m = this.chatModes || {};
+    const b = (key, label) => `<button class="btn ${m[key] ? 'primary' : ''}" data-act="chatMode" data-k="${key}">${label}</button>`;
+    return b('slow_mode', 'Slow mode') + b('emote_mode', 'Emote only') + b('follower_mode', 'Followers only') + b('subscriber_mode', 'Subs only');
+  },
+  feed() { const list = this.filter === 'all' ? App.events : App.events.filter(e => e.kind === this.filter || (this.filter === 'sub' && ['resub', 'gift'].includes(e.kind))); return eventFeed(list, 40); },
+  mount() {
+    scrollChat('liveChat');
+    App.tw.getChatSettings().then(s => { this.chatModes = s || {}; const el = $('#chatModes'); if (el) el.innerHTML = this.modes(); }).catch(() => {});
+    let t;
+    $('#liveGame').addEventListener('input', (e) => {
+      clearTimeout(t);
+      const q = e.target.value.trim();
+      if (q.length < 2) return;
+      t = setTimeout(async () => {
+        const list = await App.tw.searchCategories(q).catch(() => []);
+        this.cats = list;
+        $('#gameList').innerHTML = list.map(c => `<option value="${esc(c.name)}"></option>`).join('');
+      }, 300);
+    });
+    this.tick = setInterval(() => this.onStream(), 30000);
+  },
+  unmount() { clearInterval(this.tick); },
+  onChat(m) { appendChat('liveChat', App.chatLine(m)); },
+  onEvent() { const el = $('#liveEvents'); if (el) el.innerHTML = this.feed(); const s = $('#liveStats'); if (s) s.innerHTML = this.stats(); this.onQueue(); },
+  onQueue() { const q = $('#liveQueue'); if (q) q.innerHTML = queueList(); const n = $('#liveQn'); if (n) n.textContent = '· ' + App.queue.length; },
+  onStream() {
+    const s = $('#liveStats'); if (s) s.innerHTML = this.stats();
+    const a = $('#liveAir'); if (a) { a.textContent = App.tw.stream.live ? '● On air · ' + App.uptime() : 'Offline'; a.className = 'pill ' + (App.tw.stream.live ? 'bad' : ''); }
+  }
+};
+
+Object.assign(App.actions, {
+  liveFilter(el) { App.pages.live.filter = el.dataset.f; $$('#liveFilters .chip').forEach(c => c.classList.toggle('on', c === el)); $('#liveEvents').innerHTML = App.pages.live.feed(); },
+  async updateInfo() {
+    const title = $('#liveTitle').value.trim();
+    const gameName = $('#liveGame').value.trim();
+    const tags = $('#liveTags').value.split(',').map(s => s.trim().replace(/\s+/g, '')).filter(Boolean).slice(0, 10);
+    const body = { title, tags };
+    if (gameName && gameName !== App.tw.stream.game) {
+      const list = (App.pages.live.cats || []).concat(await App.tw.searchCategories(gameName).catch(() => []));
+      const hit = list.find(c => c.name.toLowerCase() === gameName.toLowerCase());
+      if (!hit) return App.toast('Pick a category from the list so Twitch knows which one you mean.', true);
+      body.game_id = hit.id;
+    }
+    await App.tw.updateChannel(body);
+    await App.tw.refreshStream();
+    App.toast('Stream info updated on Twitch.');
+  },
+  async clip() {
+    const d = await App.tw.createClip();
+    const c = d.data && d.data[0];
+    App.toast(c ? 'Clip created. Opening the editor…' : 'Clip created.');
+    if (c && c.edit_url) api.open(c.edit_url);
+  },
+  async marker() { await App.tw.createMarker('Marker from ' + App.cfg.appName); App.toast('Marker placed. Find it in your VOD.'); },
+  async chatMode(el) {
+    const k = el.dataset.k;
+    const m = App.pages.live.chatModes || {};
+    const body = { [k]: !m[k] };
+    if (k === 'slow_mode' && !m[k]) body.slow_mode_wait_time = 30;
+    const d = await App.tw.chatSettings(body);
+    App.pages.live.chatModes = (d.data && d.data[0]) || { ...m, ...body };
+    $('#chatModes').innerHTML = App.pages.live.modes();
+  }
+});
+
+// ====================== COMMANDS ======================
+App.pages.commands = {
+  tab: 'commands', selId: null,
+  render() {
+    const S = App.S;
+    const cmds = S.commands;
+    if (!this.selId && cmds[0]) this.selId = cmds[0].id;
+    const c = cmds.find(x => x.id === this.selId);
+    const tabs = `<div class="chips">${[['commands', 'Commands'], ['timers', 'Timers'], ['builtin', 'Built-in']].map(([k, l]) => `<button class="chip ${this.tab === k ? 'on' : ''}" data-act="cmdTab" data-t="${k}">${l}</button>`).join('')}</div>`;
+    const head = `<div class="head"><div><h1>Commands</h1><div class="sub">Your own chat bot. It answers while the app is open.</div></div>
+      ${this.tab === 'commands' ? '<button class="btn primary" data-act="cmdNew">+ New command</button>' : this.tab === 'timers' ? '<button class="btn primary" data-act="timerNew">+ New timer</button>' : ''}</div>
+      <div class="banner" style="background:var(--panel);border-color:var(--border)"><span class="muted">Replies come from</span><span class="pill ok">Your account (${esc(App.tw.user.name)})</span><span class="muted">A separate bot account is coming in a later beta.</span></div>`;
+    if (this.tab === 'timers') return head + tabs + this.timersHtml();
+    if (this.tab === 'builtin') return head + tabs + `<section class="card" style="max-width:640px"><h2>Built-in commands</h2>
+      ${chk('builtins.uptime', S.builtins.uptime, '<b>!uptime</b> — how long you have been live')}
+      ${chk('builtins.commandsList', S.builtins.commandsList, '<b>!commands</b> — lists commands everyone can use')}
+      ${chk('builtins.cards', S.builtins.cards, '<b>!cards</b> — shows a viewer\'s card collection')}</section>`;
+    const rows = cmds.map(x => `<tr class="${x.id === this.selId ? 'sel' : ''}" data-act="cmdSel" data-id="${x.id}"><td><b>${esc(x.name)}</b></td><td class="muted">${esc(x.reply)}</td><td>${{ everyone: 'Everyone', subs: 'Subs', vips: 'VIPs', mods: 'Mods', me: 'Only me' }[x.perm]}</td><td>${x.userCd}s / ${x.globalCd}s</td><td>${x.enabled ? '<span class="ok">● On</span>' : '<span class="muted">○ Off</span>'}</td></tr>`).join('');
+    return head + tabs + `<div class="row">
+      <div class="col grow2"><div style="overflow-x:auto"><table class="t"><thead><tr><th style="width:16%">Command</th><th style="width:44%">Reply</th><th style="width:14%">Who</th><th style="width:14%">Cooldown</th><th style="width:12%">Status</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="muted">No commands yet.</td></tr>'}</tbody></table></div></div>
+      ${c ? `<section class="card grow1" aria-label="Edit command"><h2>Edit ${esc(c.name)}</h2>
+        <label class="f">Command<input class="i" id="cName" value="${esc(c.name)}"></label>
+        <label class="f">Also answers to (comma separated)<input class="i" id="cAliases" value="${esc((c.aliases || []).join(', '))}"></label>
+        <label class="f">Reply<textarea class="i" id="cReply" maxlength="480">${esc(c.reply)}</textarea></label>
+        <div class="chips">${['{user}', '{target}', '{uptime}', '{game}', '{title}', '{count}', '{args}'].map(v => `<button class="var" data-act="insVar" data-v="${v}" data-to="cReply">${v}</button>`).join('')}</div>
+        <label class="f">Who can use it<select class="i" id="cPerm">${[['everyone', 'Everyone'], ['subs', 'Subscribers'], ['vips', 'VIPs'], ['mods', 'Mods'], ['me', 'Only me']].map(([v, t]) => `<option value="${v}" ${c.perm === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <div class="g2"><label class="f">Per-viewer cooldown (s)<input class="i" type="number" min="0" id="cUcd" value="${c.userCd}"></label><label class="f">Channel cooldown (s)<input class="i" type="number" min="0" id="cGcd" value="${c.globalCd}"></label></div>
+        <label class="chk"><input type="checkbox" id="cOn" ${c.enabled ? 'checked' : ''}>Turned on</label>
+        <div class="btns"><button class="btn primary" data-act="cmdSave">Save</button><button class="btn fill" data-act="cmdTest">Test in chat</button><button class="btn danger" data-act="cmdDel">Delete</button></div>
+        <div class="muted">Mods and you skip cooldowns.</div></section>` : ''}
+    </div>`;
+  },
+  timersHtml() {
+    const list = App.S.timers;
+    return `<div class="col">${list.map((t, i) => `<section class="card" style="max-width:820px"><div class="g4" style="grid-template-columns:2fr 1fr 1fr auto;align-items:end">
+      <label class="f">Name<input class="i" data-bind="timers.${i}.name" value="${esc(t.name)}"></label>
+      <label class="f">Every (minutes)<input class="i" type="number" min="5" data-bind="timers.${i}.minutes" value="${t.minutes}"></label>
+      <label class="f">After this many chat lines<input class="i" type="number" min="0" data-bind="timers.${i}.minLines" value="${t.minLines}"></label>
+      <button class="btn danger" data-act="timerDel" data-i="${i}">Delete</button></div>
+      <label class="f">Message<input class="i" data-bind="timers.${i}.message" value="${esc(t.message)}" maxlength="480"></label>
+      ${chk(`timers.${i}.enabled`, t.enabled, 'Turned on (only posts while you are live)')}</section>`).join('') || '<div class="empty">No timers yet.</div>'}</div>`;
+  }
+};
+
+Object.assign(App.actions, {
+  cmdTab(el) { App.pages.commands.tab = el.dataset.t; App.rerender(); },
+  cmdSel(el) { App.pages.commands.selId = el.dataset.id; App.rerender(); },
+  async cmdNew() {
+    const c = { id: uid(), name: '!new', aliases: [], reply: 'Edit this reply', perm: 'everyone', userCd: 30, globalCd: 10, enabled: true };
+    await App.save('commands', [...App.S.commands, c]);
+    App.pages.commands.selId = c.id; App.rerender();
+    $('#cName').select();
+  },
+  async cmdSave() {
+    let name = $('#cName').value.trim().toLowerCase().replace(/\s+/g, '');
+    if (!name) return App.toast('Give the command a name.', true);
+    if (!name.startsWith('!')) name = '!' + name;
+    const clash = App.S.commands.find(x => x.id !== App.pages.commands.selId && (x.name === name || (x.aliases || []).includes(name)));
+    if (clash) return App.toast(`${name} is already used by ${clash.name}.`, true);
+    const list = App.S.commands.map(x => x.id !== App.pages.commands.selId ? x : {
+      ...x, name,
+      aliases: $('#cAliases').value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean).map(s => s.startsWith('!') ? s : '!' + s),
+      reply: $('#cReply').value.trim(), perm: $('#cPerm').value,
+      userCd: Math.max(0, Number($('#cUcd').value) || 0), globalCd: Math.max(0, Number($('#cGcd').value) || 0), enabled: $('#cOn').checked
+    });
+    await App.save('commands', list); App.rerender(); App.toast('Command saved.');
+  },
+  cmdTest() { const c = App.S.commands.find(x => x.id === App.pages.commands.selId); if (c) App.sendChat(c.name); },
+  async cmdDel() {
+    const c = App.S.commands.find(x => x.id === App.pages.commands.selId);
+    if (!c || !confirm(`Delete ${c.name}?`)) return;
+    await App.save('commands', App.S.commands.filter(x => x.id !== c.id));
+    App.pages.commands.selId = null; App.rerender();
+  },
+  insVar(el) { const t = document.getElementById(el.dataset.to); const p = t.selectionStart ?? t.value.length; t.value = t.value.slice(0, p) + el.dataset.v + t.value.slice(t.selectionEnd ?? p); t.focus(); t.dispatchEvent(new Event('input', { bubbles: true })); t.dispatchEvent(new Event('change', { bubbles: true })); },
+  async timerNew() { await App.save('timers', [...App.S.timers, { id: uid(), name: 'New timer', message: '', minutes: 15, minLines: 10, enabled: false }]); App.rerender(); },
+  async timerDel(el) { await App.save('timers', App.S.timers.filter((_, i) => i !== Number(el.dataset.i))); App.rerender(); }
+});
+
+// ====================== CHAT OVERLAY ======================
+App.pages.chatoverlay = {
+  render() {
+    const o = App.S.chatOverlay, url = App.overlayUrl('chat');
+    return `<div class="head"><div><h1>Chat overlay</h1><div class="sub">Style how chat looks on stream. Changes show in OBS right away.</div></div>
+      <div class="btns"><button class="btn fill" data-act="testChat">Send test message</button>${copyBtn(url)}</div></div>
+    <div class="chips"><span class="muted" style="align-self:center">Start from a style</span>${['bubbles', 'clean', 'minimal', 'neon'].map(s => `<button class="chip ${o.style === s ? 'on' : ''}" data-act="chatStyle" data-s="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>
+    <div class="row">
+      <section class="col grow2"><iframe class="preview-frame" id="chatFrame" title="Chat overlay preview" src="${url ? esc(url) + '?preview=1' : 'about:blank'}"></iframe>
+        <div class="muted">In OBS: add a Browser Source, paste the link, and set it to about 500 × 700. Tip: tick "Shutdown source when not visible" off.</div></section>
+      <section class="card grow1" aria-label="Overlay settings">
+        <h2>Text</h2><div class="g2">${sel('chatOverlay.font', o.font, 'Font', [['Inter', 'Inter'], ['Segoe UI', 'Segoe UI'], ['Arial', 'Arial'], ['Verdana', 'Verdana'], ['Georgia', 'Georgia'], ['Comic Sans MS', 'Comic Sans']])}
+          <label class="f">Size (${o.size}px)<input type="range" min="12" max="36" data-bind="chatOverlay.size" data-live value="${o.size}"></label></div>
+        <h2>Message boxes</h2>
+        <div class="g3"><label class="f">Background<input type="color" data-bind="chatOverlay.bg" value="${esc(o.bg)}"></label><label class="f">Text<input type="color" data-bind="chatOverlay.textColor" value="${esc(o.textColor)}"></label><span></span></div>
+        <label class="f">How solid the background is<input type="range" min="0" max="1" step="0.05" data-bind="chatOverlay.bgOpacity" data-live value="${o.bgOpacity}"></label>
+        <label class="f">Roundness<input type="range" min="0" max="24" data-bind="chatOverlay.radius" data-live value="${o.radius}"></label>
+        <h2>Show</h2>${chk('chatOverlay.showBadges', o.showBadges, 'Badges')}${chk('chatOverlay.useNameColors', o.useNameColors, 'Twitch name colors')}${chk('chatOverlay.highlightRedeems', o.highlightRedeems, 'Highlight channel point messages')}
+        <h2>Behavior</h2><div class="g2">${sel('chatOverlay.fadeAfter', o.fadeAfter, 'Fade out after', [[0, 'Never'], [10, '10 seconds'], [30, '30 seconds'], [60, '60 seconds'], [120, '2 minutes']])}${sel('chatOverlay.animation', o.animation, 'Animation', [['slide', 'Slide in'], ['fade', 'Fade in'], ['pop', 'Pop'], ['none', 'None']])}</div>
+        <h2>Hide</h2>${chk('chatOverlay.hideCommands', o.hideCommands, 'Commands (messages starting with !)')}${chk('chatOverlay.hideBots', o.hideBots, 'Bot replies from this app')}
+        ${inp('chatOverlay.hiddenUsers', o.hiddenUsers, 'Hide these users')}
+        <div class="muted">7TV, BTTV and FFZ emotes are coming in a later beta.</div>
+      </section></div>`;
+  },
+  onBind(key) { if (key.startsWith('chatOverlay.')) api.emit('chat', { type: 'config' }); }
+};
+Object.assign(App.actions, {
+  async chatStyle(el) {
+    const presets = {
+      bubbles: { bg: '#0E0F13', bgOpacity: 0.8, radius: 12, textColor: '#ECEDEF' },
+      clean: { bg: '#000000', bgOpacity: 0.0, radius: 0, textColor: '#FFFFFF' },
+      minimal: { bg: '#000000', bgOpacity: 0.35, radius: 4, textColor: '#FFFFFF' },
+      neon: { bg: '#120E19', bgOpacity: 0.85, radius: 16, textColor: '#F2E9FF' }
+    };
+    await App.save('chatOverlay', { ...App.S.chatOverlay, ...presets[el.dataset.s], style: el.dataset.s });
+    api.emit('chat', { type: 'config' }); App.rerender();
+  },
+  testChat() {
+    const names = [['nightowl', '#F5B544', { subscriber: '1' }], ['pixelpal', '#FF8FA3', { vip: '1' }], ['viewer_one', '#7FB7FF', { moderator: '1' }], ['newbie42', '#8FE3A1', {}]];
+    const [n, color, badges] = names[Math.floor(Math.random() * names.length)];
+    const text = ['this is a test message', 'the overlay looks clean', 'GG!', 'hello from chat'][Math.floor(Math.random() * 4)];
+    api.emit('chat', { type: 'msg', msg: { id: uid(), login: n, name: n, color, badges, text, pieces: [{ type: 'text', text }], time: Date.now() } });
+  }
+});
+
+// ====================== CHANNEL POINTS ======================
+App.pages.points = {
+  tab: 'rewards', rewards: null, manageable: new Set(), err: '', selId: null, creating: false,
+  render() {
+    const head = `<div class="head"><div><h1>Channel points</h1><div class="sub">Create rewards, link them to widgets, and handle redemptions. Needs Twitch Affiliate or Partner.</div></div>
+      <div class="btns"><button class="btn" data-act="rwPauseAll">Pause all app rewards</button><button class="btn primary" data-act="rwNew">+ New reward</button></div></div>
+      <div class="chips"><button class="chip ${this.tab === 'rewards' ? 'on' : ''}" data-act="rwTab" data-t="rewards">Rewards</button><button class="chip ${this.tab === 'queue' ? 'on' : ''}" data-act="rwTab" data-t="queue">Queue · ${App.queue.length}</button></div>`;
+    if (this.tab === 'queue') return head + `<section class="card" style="max-width:820px"><div class="card-head"><h2>Waiting for you</h2><div class="btns"><button class="btn sm ok-soft" data-act="redeemAll" data-status="FULFILLED">Mark all done</button><button class="btn sm bad-soft" data-act="redeemAll" data-status="CANCELED">Refund all</button></div></div><div class="col" style="gap:8px" id="ptQueue">${queueList()}</div></section>`;
+    if (this.err) return head + `<section class="card gold"><b class="warn">Channel points aren't available</b><div class="muted">${esc(this.err)}</div></section>`;
+    if (!this.rewards) return head + `<div class="empty">Loading rewards from Twitch…</div>`;
+    const links = App.S.rewardLinks;
+    const act = (id) => ({ pack: 'Pack Opener', alert: 'Screen alert', sound: 'Sound only', highlight: 'Chat overlay', none: 'Nothing (queue)' }[(links[id] || {}).action || 'alert']);
+    const rows = this.rewards.map(r => `<tr class="${r.id === this.selId ? 'sel' : ''}" data-act="rwSel" data-id="${r.id}"><td><span class="dot" style="background:${esc(r.background_color)}"></span> <b>${esc(r.title)}</b>${this.manageable.has(r.id) ? '' : ' <span class="muted">(made on Twitch)</span>'}</td><td>${r.cost}</td><td>${act(r.id)}</td><td>${(links[r.id] || {}).auto ? 'Auto done' : 'To queue'}</td><td>${r.is_paused ? '<span class="warn">❚❚ Paused</span>' : r.is_enabled ? '<span class="ok">● Live</span>' : '<span class="muted">○ Off</span>'}</td></tr>`).join('');
+    return head + `<div class="row"><div class="col grow2"><div style="overflow-x:auto"><table class="t"><thead><tr><th style="width:34%">Reward</th><th style="width:10%">Cost</th><th style="width:22%">Linked to</th><th style="width:16%">After redeem</th><th style="width:18%">Status</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="muted">No rewards yet. Click New reward.</td></tr>'}</tbody></table></div>
+      <div class="muted">Twitch lets this app change only rewards it created. Rewards made on Twitch can still trigger widgets, but you change them on Twitch.</div></div>
+      ${this.editor()}</div>`;
+  },
+  editor() {
+    const r = this.creating ? { id: '', title: '', cost: 500, prompt: '', background_color: '#3DD9C1', is_user_input_required: false, global_cooldown_setting: { is_enabled: false, global_cooldown_seconds: 0 }, max_per_stream_setting: { is_enabled: false, max_per_stream: 0 }, max_per_user_per_stream_setting: { is_enabled: false, max_per_user_per_stream: 0 }, is_paused: false }
+      : (this.rewards || []).find(x => x.id === this.selId);
+    if (!r) return '<section class="card grow1"><div class="empty">Pick a reward to edit it, or create a new one.</div></section>';
+    const own = this.creating || this.manageable.has(r.id);
+    const dis = own ? '' : 'disabled';
+    const link = App.S.rewardLinks[r.id] || { action: 'alert', auto: false };
+    return `<section class="card grow1" aria-label="Edit reward"><h2>${this.creating ? 'New reward' : 'Edit reward'}</h2>
+      ${own ? '' : '<div class="muted">Made on Twitch: you can link it to a widget here, but change its name and cost on Twitch.</div>'}
+      <label class="f">Name<input class="i" id="rTitle" value="${esc(r.title)}" maxlength="45" ${dis}></label>
+      <div class="g2"><label class="f">Cost<input class="i" type="number" min="1" id="rCost" value="${r.cost}" ${dis}></label>
+        <label class="f">Color<input type="color" id="rColor" value="${esc(r.background_color || '#3DD9C1')}" ${dis}></label></div>
+      <label class="f">Description viewers see<input class="i" id="rPrompt" value="${esc(r.prompt)}" maxlength="200" ${dis}></label>
+      <label class="chk"><input type="checkbox" id="rInput" ${r.is_user_input_required ? 'checked' : ''} ${dis}>Viewer types a message</label>
+      <div class="card accent" style="padding:12px">
+        <label class="f">When redeemed, trigger<select class="i" id="rAction">${[['pack', 'Pack Opener (widget)'], ['alert', 'Screen alert'], ['sound', 'Sound only'], ['highlight', 'Chat overlay highlight'], ['none', 'Nothing, just queue it']].map(([v, t]) => `<option value="${v}" ${link.action === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <div id="rSoundRow" class="${link.action === 'sound' ? '' : 'hidden'} btns"><span class="small">${link.sound ? esc(link.sound.replace(/^\w+_/, '')) : 'No sound picked'}</span><button class="btn sm fill" data-act="rwSound">Pick sound</button></div>
+        <label class="chk"><input type="radio" name="rAuto" value="1" ${link.auto ? 'checked' : ''}>Mark done automatically</label>
+        <label class="chk"><input type="radio" name="rAuto" value="0" ${link.auto ? '' : 'checked'}>Send to my queue to approve</label>
+      </div>
+      <div class="g3"><label class="f">Cooldown (min)<input class="i" type="number" min="0" id="rCd" value="${r.global_cooldown_setting.is_enabled ? Math.round(r.global_cooldown_setting.global_cooldown_seconds / 60) : 0}" ${dis}></label>
+        <label class="f">Max per stream<input class="i" type="number" min="0" id="rMax" value="${r.max_per_stream_setting.is_enabled ? r.max_per_stream_setting.max_per_stream : 0}" ${dis}></label>
+        <label class="f">Max per viewer<input class="i" type="number" min="0" id="rMaxU" value="${r.max_per_user_per_stream_setting.is_enabled ? r.max_per_user_per_stream_setting.max_per_user_per_stream : 0}" ${dis}></label></div>
+      <div class="muted">0 means no limit.</div>
+      <div class="btns"><button class="btn primary" data-act="rwSave">${this.creating ? 'Create on Twitch' : 'Save'}</button>
+        ${this.creating ? '' : `<button class="btn fill" data-act="rwTest">Test redeem</button>`}
+        ${!this.creating && own ? `<button class="btn" data-act="rwPause">${r.is_paused ? 'Resume' : 'Pause'}</button><button class="btn danger" data-act="rwDel">Delete</button>` : ''}</div>
+    </section>`;
+  },
+  async load() {
+    try {
+      const [all, mine] = await Promise.all([App.tw.listRewards(false), App.tw.listRewards(true)]);
+      this.rewards = all; this.manageable = new Set(mine.map(r => r.id)); this.err = '';
+      if (!this.selId && all[0]) this.selId = all[0].id;
+    } catch (e) {
+      this.err = e.status === 403 ? 'Twitch only gives channel points to Affiliates and Partners. Once you have them, this page works automatically.' : e.message;
+    }
+    if (App.page === 'points') App.rerender();
+  },
+  mount(main) {
+    if (!this.rewards && !this.err) this.load();
+    const a = $('#rAction', main); if (a) a.addEventListener('change', () => $('#rSoundRow').classList.toggle('hidden', a.value !== 'sound'));
+  },
+  onQueue() { const q = $('#ptQueue'); if (q) q.innerHTML = queueList(); }
+};
+Object.assign(App.actions, {
+  rwTab(el) { App.pages.points.tab = el.dataset.t; App.rerender(); },
+  rwSel(el) { const p = App.pages.points; p.selId = el.dataset.id; p.creating = false; App.rerender(); },
+  rwNew() { const p = App.pages.points; p.tab = 'rewards'; p.creating = true; p.selId = null; App.rerender(); $('#rTitle') && $('#rTitle').focus(); },
+  async rwSound() {
+    const r = await api.pickMedia('sound'); if (!r) return; if (r.error) return App.toast(r.error, true);
+    const p = App.pages.points, id = p.selId;
+    await App.save('rewardLinks.' + id, { ...(App.S.rewardLinks[id] || {}), action: 'sound', sound: r.name });
+    App.rerender();
+  },
+  async rwSave() {
+    const p = App.pages.points;
+    const action = $('#rAction').value, auto = ($('input[name=rAuto]:checked') || {}).value === '1';
+    const own = p.creating || p.manageable.has(p.selId);
+    let id = p.selId;
+    if (own) {
+      const cd = Math.max(0, Number($('#rCd').value) || 0), mx = Math.max(0, Number($('#rMax').value) || 0), mu = Math.max(0, Number($('#rMaxU').value) || 0);
+      const body = {
+        title: $('#rTitle').value.trim(), cost: Math.max(1, Number($('#rCost').value) || 1), prompt: $('#rPrompt').value.trim(),
+        background_color: $('#rColor').value.toUpperCase(), is_user_input_required: $('#rInput').checked,
+        is_global_cooldown_enabled: cd > 0, global_cooldown_seconds: Math.max(cd * 60, 1),
+        is_max_per_stream_enabled: mx > 0, max_per_stream: Math.max(mx, 1),
+        is_max_per_user_per_stream_enabled: mu > 0, max_per_user_per_stream: Math.max(mu, 1)
+      };
+      if (!body.title) return App.toast('Give the reward a name.', true);
+      const r = p.creating ? await App.tw.createReward({ ...body, is_enabled: true }) : await App.tw.updateReward(id, body);
+      id = r.id;
+    }
+    await App.save('rewardLinks.' + id, { ...(App.S.rewardLinks[id] || {}), action, auto });
+    p.creating = false; p.selId = id;
+    App.toast('Reward saved.');
+    await p.load();
+  },
+  rwTest() {
+    const p = App.pages.points, r = p.rewards.find(x => x.id === p.selId);
+    if (r) App.onEvent({ kind: 'redeem', user: App.tw.user.name, login: App.tw.user.login, reward: r.title, rewardId: r.id, redemptionId: 'test-' + uid(), input: r.is_user_input_required ? 'test message' : '', test: true });
+  },
+  async rwPause() {
+    const p = App.pages.points, r = p.rewards.find(x => x.id === p.selId);
+    await App.tw.updateReward(r.id, { is_paused: !r.is_paused }); await p.load();
+  },
+  async rwPauseAll() {
+    const p = App.pages.points;
+    for (const r of (p.rewards || []).filter(x => p.manageable.has(x.id) && !x.is_paused)) await App.tw.updateReward(r.id, { is_paused: true });
+    await p.load(); App.toast('All rewards made by the app are paused.');
+  },
+  async rwDel() {
+    const p = App.pages.points, r = p.rewards.find(x => x.id === p.selId);
+    if (!r || !confirm(`Delete "${r.title}" from Twitch? This can't be undone.`)) return;
+    await App.tw.deleteReward(r.id); p.selId = null; await p.load();
+  }
+});
+
+// ====================== WIDGETS ======================
+const ALERT_TYPES = [['follow', 'Follow'], ['sub', 'New sub'], ['resub', 'Resub'], ['gift', 'Gift subs'], ['raid', 'Raid'], ['bits', 'Bits'], ['redeem', 'Channel point redeem']];
+App.pages.widgets = {
+  render() {
+    const A = App.S.alerts, P = App.S.packs, v = App.overlay.viewers || {};
+    const top = Object.entries(P.collections || {}).map(([login, col]) => [login, Object.values(col).reduce((a, n) => a + n, 0), Object.keys(col).length]).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const packReward = Object.entries(App.S.rewardLinks).find(([, l]) => l.action === 'pack');
+    return `<div class="head"><div><h1>Widgets</h1><div class="sub">Each widget has its own OBS link. Add it in OBS as a Browser Source sized 1920 × 1080.</div></div>
+      <button class="btn" data-act="refreshViewers">Check OBS connections</button></div>
+    <section class="card"><h2>Your OBS links</h2>
+      ${[['alerts', 'Alerts', 'Follows, subs, raids, bits and redeems'], ['chat', 'Chat overlay', 'Style it on the Chat overlay page'], ['packs', 'Card Pack Opener', 'Opens packs when the linked reward is redeemed']].map(([k, l, d]) => `<div class="item"><div class="grow"><b>${l}</b><div class="muted">${d} · ${v[k] ? `<span class="ok">open in ${v[k]} OBS source${v[k] > 1 ? 's' : ''}</span>` : 'not open in OBS yet'}</div></div><code class="small muted">${esc(App.overlayUrl(k))}</code>${copyBtn(App.overlayUrl(k))}</div>`).join('')}
+      <div class="muted">Custom HTML/CSS/JS widgets and the Community tab are coming in a later beta.</div></section>
+    <div class="row">
+      <section class="card grow2"><div class="card-head"><h2>Alerts</h2><div class="muted">Use {user}, {amount}, {months}, {reward}</div></div>
+        ${ALERT_TYPES.map(([k, l]) => { const a = A[k]; return `<div class="item" style="flex-wrap:wrap">
+          <label class="chk" style="width:150px"><input type="checkbox" data-bind="alerts.${k}.enabled" ${a.enabled ? 'checked' : ''}><b>${l}</b></label>
+          <input class="i" style="flex:1 1 220px" data-bind="alerts.${k}.message" value="${esc(a.message)}" aria-label="${l} message">
+          <label class="f" style="width:70px">Seconds<input class="i" type="number" min="2" max="30" data-bind="alerts.${k}.duration" value="${a.duration}"></label>
+          <div class="btns"><button class="btn sm fill" data-act="alertSound" data-k="${k}">${a.sound ? '♪ ' + esc(a.sound.replace(/^\w+_/, '').slice(0, 14)) : 'Add sound'}</button>
+          ${a.sound ? `<button class="btn sm" data-act="alertSoundClear" data-k="${k}" aria-label="Remove sound">✕</button>` : ''}
+          <input type="range" min="0" max="1" step="0.05" style="width:80px" data-bind="alerts.${k}.volume" value="${a.volume}" aria-label="${l} volume">
+          <button class="btn sm" data-act="alertTest" data-k="${k}">Test</button></div></div>`; }).join('')}
+        <h2>Look</h2><div class="g4"><label class="f">Accent<input type="color" data-bind="alerts.style.accent" value="${esc(A.style.accent)}"></label><label class="f">Box<input type="color" data-bind="alerts.style.bg" value="${esc(A.style.bg)}"></label><label class="f">Text<input type="color" data-bind="alerts.style.text" value="${esc(A.style.text)}"></label>${sel('alerts.style.animation', A.style.animation, 'Animation', [['slide', 'Slide up'], ['pop', 'Pop'], ['fade', 'Fade']])}</div>
+      </section>
+      <section class="card" style="flex:1 1 420px"><div class="card-head"><h2>Card Pack Opener</h2><span class="tag pro">PRO · free in beta</span></div>
+        <div class="muted">${packReward ? 'Linked to a channel point reward.' : 'Not linked yet. On Channel points, set a reward to trigger "Pack Opener".'}</div>
+        ${sel('packs.cardsPerPack', P.cardsPerPack, 'Cards per pack', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']])}
+        <div class="col" style="gap:8px">${P.cards.map((c, i) => `<div class="item" style="padding:8px;gap:6px"><input class="i" style="flex:1;min-width:120px" data-bind="packs.cards.${i}.name" value="${esc(c.name)}" aria-label="Card name">
+          <select class="i" style="width:104px;padding:0 4px" data-bind="packs.cards.${i}.rarity" aria-label="Rarity">${['common', 'uncommon', 'rare', 'legendary'].map(r => `<option ${c.rarity === r ? 'selected' : ''}>${r}</option>`).join('')}</select>
+          <button class="btn sm fill" data-act="cardImg" data-i="${i}" aria-label="Card picture" title="Card picture">${c.image ? 'Pic ✓' : 'Pic'}</button><button class="btn sm" data-act="cardDel" data-i="${i}" aria-label="Delete card">✕</button></div>`).join('')}</div>
+        <div class="btns"><button class="btn" data-act="cardAdd">+ Add card</button><button class="btn primary" data-act="packTest">Test open a pack</button></div>
+        <div class="muted">Odds: common 60%, uncommon 25%, rare 11%, legendary 4%.</div>
+        <h2>Top collectors</h2>${top.length ? top.map(([l, n, u], i) => `<div class="item"><b>${i + 1}</b><div class="grow">${esc(l)}</div><span class="muted">${n} cards · ${u} kinds</span></div>`).join('') : '<div class="empty">No packs opened yet.</div>'}
+      </section></div>`;
+  },
+  mount() { api.overlayInfo().then(i => { App.overlay = i; }); },
+  onBind(key, v, type) {
+    if (key.startsWith('packs.cards.') || key === 'packs.cardsPerPack') api.emit('packs', { type: 'config' });
+    if (key.startsWith('alerts.')) api.emit('alerts', { type: 'config' });
+    if (type === 'change' && /enabled|sound/.test(key)) App.rerender();
+  }
+};
+Object.assign(App.actions, {
+  async refreshViewers() { App.overlay = await api.overlayInfo(); App.rerender(); },
+  async alertSound(el) { const r = await api.pickMedia('sound'); if (!r) return; if (r.error) return App.toast(r.error, true); await App.save(`alerts.${el.dataset.k}.sound`, r.name); App.rerender(); },
+  async alertSoundClear(el) { await App.save(`alerts.${el.dataset.k}.sound`, ''); App.rerender(); },
+  alertTest(el) {
+    const u = App.tw.user.name;
+    App.fireAlert({ kind: el.dataset.k, user: u, amount: el.dataset.k === 'raid' ? 25 : el.dataset.k === 'bits' ? 100 : 5, months: 6, reward: 'Hydrate!', input: '' }, true);
+    if (!(App.overlay.viewers || {}).alerts) App.toast('Test sent. Add the Alerts link in OBS to see it.');
+  },
+  async cardAdd() { await App.save('packs.cards', [...App.S.packs.cards, { id: uid(), name: 'New card', rarity: 'common', image: '' }]); App.rerender(); },
+  async cardDel(el) { await App.save('packs.cards', App.S.packs.cards.filter((_, i) => i !== Number(el.dataset.i))); App.rerender(); },
+  async cardImg(el) { const r = await api.pickMedia('image'); if (!r) return; if (r.error) return App.toast(r.error, true); await App.save(`packs.cards.${el.dataset.i}.image`, r.name); api.emit('packs', { type: 'config' }); App.rerender(); },
+  packTest() { App.openPackFor(App.tw.user.name, App.tw.user.login, true); if (!(App.overlay.viewers || {}).packs) App.toast('Test sent. Add the Card Pack Opener link in OBS to see it.'); }
+});
+
+// ====================== DISCORD ======================
+App.pages.discord = {
+  render() {
+    const d = App.S.discord;
+    return `<div class="head"><div><h1>Discord</h1><div class="sub">Posts go out through a Discord webhook. No bot to set up.</div></div></div>
+    <section class="card"><div class="row" style="align-items:flex-end">
+      <label class="f" style="flex:1 1 360px">Webhook link<input class="i" type="password" data-bind="discord.webhook" value="${esc(d.webhook)}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"></label>
+      <button class="btn fill" data-act="dcTest">Send test post</button>
+      <a href="#" data-act="open" data-url="https://support.discord.com/hc/en-us/articles/228383668">How do I get a webhook link?</a></div>
+      <div class="small ${d.webhook ? 'ok' : 'warn'}" id="dcState">${d.webhook ? '● Webhook saved' : '● Paste a webhook link to connect'}</div></section>
+    <div class="row">
+      <section class="card grow1"><h2>Going-live post</h2>
+        ${chk('discord.goLiveEnabled', d.goLiveEnabled, 'Post automatically when I go live')}
+        <div class="g2">${sel('discord.ping', d.ping, 'Ping', [['@everyone', '@everyone'], ['@here', '@here'], ['role', 'A role…'], ['none', 'No ping']])}
+          ${sel('discord.delayMin', d.delayMin, 'Wait before posting', [[0, 'Right away'], [1, '1 minute'], [2, '2 minutes'], [3, '3 minutes'], [5, '5 minutes']])}</div>
+        ${d.ping === 'role' ? inp('discord.roleId', d.roleId || '', 'Role ID (Discord: Server Settings › Roles › right-click › Copy Role ID)') : ''}
+        <label class="f">Message<textarea class="i" id="dcMsg" data-bind="discord.message" data-live maxlength="1500">${esc(d.message)}</textarea></label>
+        <div class="chips">${['{channel}', '{title}', '{game}', '{link}'].map(v => `<button class="var" data-act="insVar" data-v="${v}" data-to="dcMsg">${v}</button>`).join('')}</div>
+        ${chk('discord.showPreview', d.showPreview, 'Show a live preview image')}${chk('discord.editOnEnd', d.editOnEnd, 'Edit the post to say "ended" when I go offline')}
+        <div class="btns"><span class="muted">Card color</span>${SWATCHES.map(c => `<button class="swatch ${d.embedColor === c ? 'on' : ''}" style="background:${c}" data-act="dcColor" data-c="${c}" aria-label="Color ${c}"></button>`).join('')}</div>
+        <div class="btns"><button class="btn primary" data-act="dcPostNow">Post going-live now</button></div></section>
+      <section class="col grow1"><div class="muted">Preview</div><div id="dcPreview">${this.preview()}</div></section>
+    </div>`;
+  },
+  preview() {
+    const d = App.S.discord, st = App.tw.stream, u = App.tw.user;
+    const vars = { channel: u.name, title: st.title || '[Your stream title]', game: st.game || '[Category]', link: 'https://twitch.tv/' + u.login };
+    const ping = d.ping === 'none' ? '' : d.ping === 'role' ? '@role' : d.ping;
+    return `<div class="card"><div class="small"><b>${esc(App.cfg.appName)}</b> <span class="muted">Today</span></div>
+      <div>${ping ? `<span class="var">${esc(ping)}</span> ` : ''}${esc(fill(d.message, vars))}</div>
+      <div class="card" style="border-top:4px solid ${esc(d.embedColor)};background:var(--side)"><b style="color:#7FB7FF">${esc(vars.title)}</b><div class="muted">Playing ${esc(vars.game)}</div>
+      ${d.showPreview ? '<div class="preview-frame" style="display:flex;align-items:center;justify-content:center;color:var(--soft)">Live preview image</div>' : ''}<div class="small" style="color:#7FB7FF">twitch.tv/${esc(u.login)}</div></div></div>`;
+  },
+  onBind(key, v, type) {
+    if (key === 'discord.ping' && type === 'change') return App.rerender();
+    const p = $('#dcPreview'); if (p) p.innerHTML = this.preview();
+    if (key === 'discord.webhook') api.discordValid(v).then(ok => { const s = $('#dcState'); if (s) { s.className = 'small ' + (ok ? 'ok' : 'bad'); s.textContent = ok ? '● Webhook saved' : '● That is not a Discord webhook link'; } });
+  }
+};
+Object.assign(App.actions, {
+  async dcColor(el) { await App.save('discord.embedColor', el.dataset.c); App.rerender(); },
+  async dcTest() {
+    const d = App.S.discord;
+    const r = await api.discordPost({ webhook: d.webhook, payload: { content: `✅ ${App.cfg.appName} is connected to this channel.`, allowed_mentions: { parse: [] } } });
+    App.toast(r.ok ? 'Test post sent. Check your Discord channel.' : 'Discord said no: ' + ((r.data && r.data.message) || r.error || r.status), !r.ok);
+  },
+  async dcPostNow() { await App.postGoLive(); App.toast('Going-live post sent.'); }
+});
+
+// ====================== SCHEDULE ======================
+App.pages.schedule = {
+  render() {
+    const s = App.S.schedule;
+    return `<div class="head"><div><h1>Schedule</h1><div class="sub">Plan your week, then post it as an image to Discord.</div></div>
+      <div class="btns"><button class="btn" data-act="schDownload">Download PNG</button><button class="btn primary" data-act="schPost">Post to Discord</button></div></div>
+    <div class="row">
+      <section class="card grow1" aria-label="This week"><h2>Week of ${esc(this.weekOf())}</h2>
+        ${s.days.map((d, i) => `<div class="item"><b style="width:40px">${d.day}</b>
+          <label class="chk"><input type="checkbox" data-bind="schedule.days.${i}.on" ${d.on ? 'checked' : ''} aria-label="Streaming ${d.day}"></label>
+          <input class="i" style="width:110px" data-bind="schedule.days.${i}.time" data-live value="${esc(d.time)}" placeholder="7:00 PM" aria-label="${d.day} time" ${d.on ? '' : 'disabled'}>
+          <input class="i" style="flex:1" data-bind="schedule.days.${i}.what" data-live value="${esc(d.what)}" placeholder="${d.on ? 'Game or plan' : 'Rest day'}" aria-label="${d.day} plan" ${d.on ? '' : 'disabled'}></div>`).join('')}
+        <div class="g2">${inp('schedule.timezone', s.timezone, 'Time zone label', 'data-live')}<label class="f">Message with the post<input class="i" data-bind="schedule.postText" value="${esc(s.postText || "Here's my schedule for the week!")}"></label></div>
+        <div class="muted">Syncing to Twitch's schedule tab is coming in a later beta.</div></section>
+      <section class="col grow1"><canvas class="sched" id="schCanvas" width="1080" height="1080" aria-label="Schedule image preview"></canvas>
+        <div class="btns"><span class="muted">Look</span>${['bold', 'minimal'].map(l => `<button class="chip ${s.look === l ? 'on' : ''}" data-act="schLook" data-l="${l}">${l[0].toUpperCase() + l.slice(1)}</button>`).join('')}</div>
+        <div class="btns"><span class="muted">Accent</span>${SWATCHES.map(c => `<button class="swatch ${s.accent === c ? 'on' : ''}" style="background:${c}" data-act="schAccent" data-c="${c}" aria-label="Accent ${c}"></button>`).join('')}</div></section>
+    </div>`;
+  },
+  weekOf() { const d = new Date(); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return d.toLocaleDateString([], { month: 'long', day: 'numeric' }); },
+  draw() {
+    const cv = $('#schCanvas'); if (!cv) return;
+    const s = App.S.schedule, u = App.tw.user, x = cv.getContext('2d');
+    const bold = s.look !== 'minimal';
+    x.fillStyle = bold ? '#12141A' : '#F7F7F5'; x.fillRect(0, 0, 1080, 1080);
+    const text = bold ? '#ECEDEF' : '#16181D', soft = bold ? '#A0A4AE' : '#5B6070';
+    x.fillStyle = s.accent; x.font = '600 34px "Segoe UI", Arial'; x.fillText(String(u.name).toUpperCase(), 80, 130);
+    x.fillStyle = text; x.font = '800 92px "Segoe UI", Arial'; x.fillText('Stream schedule', 76, 230);
+    x.fillStyle = soft; x.font = '400 34px "Segoe UI", Arial'; x.fillText(`Week of ${this.weekOf()} · times in ${s.timezone}`, 80, 290);
+    s.days.forEach((d, i) => {
+      const y = 350 + i * 88;
+      x.fillStyle = d.on ? (bold ? '#1A2422' : '#E9F7F4') : (bold ? '#171920' : '#EEEEEC');
+      if (d.on && !bold) x.fillStyle = '#EAF0FF';
+      x.beginPath(); x.roundRect(70, y, 940, 72, 14); x.fill();
+      x.fillStyle = d.on ? s.accent : soft; x.font = '700 34px "Segoe UI", Arial'; x.fillText(d.day, 100, y + 48);
+      x.fillStyle = d.on ? text : soft; x.font = '600 34px "Segoe UI", Arial'; x.fillText(d.on ? (d.time || 'TBA') : 'Off', 220, y + 48);
+      x.fillStyle = d.on ? text : soft; x.font = '400 32px "Segoe UI", Arial';
+      let w = d.on ? (d.what || '') : 'Rest day'; while (x.measureText(w).width > 560 && w.length) w = w.slice(0, -1);
+      x.fillText(w !== (d.what || '') && d.on ? w + '…' : w, 430, y + 48);
+    });
+    x.fillStyle = soft; x.font = '400 30px "Segoe UI", Arial'; x.fillText('twitch.tv/' + u.login, 80, 1020);
+  },
+  png() { return $('#schCanvas').toDataURL('image/png').split(',')[1]; },
+  mount() { this.draw(); },
+  onBind(key, v, type) { if (/\.on$/.test(key) && type === 'change') { App.rerender(); return; } this.draw(); }
+};
+Object.assign(App.actions, {
+  async schLook(el) { await App.save('schedule.look', el.dataset.l); App.rerender(); },
+  async schAccent(el) { await App.save('schedule.accent', el.dataset.c); App.rerender(); },
+  async schDownload() { if (await api.savePng(App.pages.schedule.png(), 'stream-schedule.png')) App.toast('Saved.'); },
+  async schPost() {
+    const d = App.S.discord;
+    if (!d.webhook) return App.toast('Add your Discord webhook on the Discord page first.', true);
+    const r = await api.discordPost({ webhook: d.webhook, payload: { content: App.S.schedule.postText || "Here's my schedule for the week!", allowed_mentions: { parse: [] } }, png: App.pages.schedule.png(), fileName: 'stream-schedule.png' });
+    App.toast(r.ok ? 'Schedule posted to Discord.' : 'Discord said no: ' + ((r.data && r.data.message) || r.error || r.status), !r.ok);
+  }
+});
+
+// ====================== SETTINGS ======================
+App.pages.settings = {
+  render() {
+    const S = App.S, u = App.tw.user, up = App.update, ap = S.appearance || {};
+    const t = { ...(THEMES[ap.theme] || THEMES.midnight), ...(ap.custom || {}) };
+    const readable = contrast(t.text, t.bg) >= 4.5 && contrast(t.soft, t.panel) >= 3;
+    const colorField = (k, l) => `<label class="item" style="gap:10px"><input type="color" data-act-color="${k}" value="${esc(t[k])}">${l}</label>`;
+    return `<div class="head"><div><h1>Settings</h1><div class="sub">Accounts, OBS, look and updates.</div></div></div>
+    <div class="row"><div class="col grow1">
+      <section class="card"><h2>Accounts</h2>
+        <div class="item"><div class="grow"><b>Twitch</b><div class="small ok">● ${esc(u.name)}</div></div><button class="btn" data-act="logout">Log out</button></div>
+        <div class="item"><div class="grow"><b>Twitch Client ID</b><div class="muted"><code>${esc(App.clientId().slice(0, 6))}…</code></div></div><button class="btn" data-act="changeClientIdSettings">Change</button></div>
+        <div class="item"><div class="grow"><b>Discord</b><div class="small ${S.discord.webhook ? 'ok' : 'muted'}">${S.discord.webhook ? '● Webhook linked' : 'Not linked'}</div></div><a href="#" data-page="discord">Manage</a></div></section>
+      <section class="card gold"><div class="card-head"><h2 class="warn">Pro</h2><span class="small">Free during the beta</span></div>
+        <div class="muted">One-time purchase at launch. Unlocks premium widgets and every future Pro feature. Testers have everything unlocked for now.</div></section>
+      <section class="card" id="update"><h2>App</h2>
+        ${up ? `<div class="card accent"><div class="card-head"><b class="ok">Update available</b><span class="muted">You have ${esc(App.cfg.version)} · new is ${esc(up.version)}</span></div>
+          ${up.notes ? `<div class="small" style="white-space:pre-wrap;max-height:160px;overflow:auto">${esc(up.notes)}</div>` : ''}
+          <div class="muted">${App.tw.stream.live ? 'You are live. Update after your stream.' : 'Download, close this app, then run the installer. Your settings stay.'}</div>
+          <div class="btns"><button class="btn primary" data-act="downloadUpdate">Download update</button></div></div>` : ''}
+        <div class="item"><div class="grow">Version ${esc(App.cfg.version)}</div><button class="btn fill sm" data-act="checkUpdate">Check for updates</button></div></section>
+      <section class="card"><h2>Backup & help</h2><div class="btns"><button class="btn fill" data-act="exportData">Export settings</button><button class="btn fill" data-act="importData">Import settings</button></div>
+        <div class="muted">Exports never include your Twitch login.</div></section>
+    </div><div class="col grow1">
+      <section class="card"><h2>OBS overlays</h2>
+        <div class="g2" style="align-items:end"><label class="f">Overlay port<input class="i" type="number" min="1024" max="65535" id="portIn" value="${S.settings.overlayPort}"></label><button class="btn fill" data-act="applyPort">Apply</button></div>
+        <div class="small ${App.overlay.error ? 'bad' : 'ok'}">${App.overlay.error ? esc(App.overlay.error) : '● Running at ' + esc(App.overlay.base)}</div>
+        <div class="muted">If you change the port, update the links in OBS too.</div></section>
+      <section class="card"><h2>Alerts & sound</h2>
+        <label class="f">Master volume<input type="range" min="0" max="1" step="0.05" data-bind="settings.masterVolume" value="${S.settings.masterVolume}"></label>
+        ${chk('settings.onlyAlertWhenLive', S.settings.onlyAlertWhenLive, "Only show alerts while I'm live")}
+        <div class="muted">Alerts always queue so they never overlap.</div></section>
+      <section class="card"><div class="card-head"><h2>Appearance</h2><span class="tag pro">PRO · free in beta</span></div>
+        <div class="g4">${Object.entries(THEMES).map(([k, th]) => `<button class="theme-tile ${ap.theme === k && !ap.custom ? 'on' : ''}" data-act="theme" data-t="${k}"><div class="sw" style="background:${th.bg}"><span style="width:40%;background:${th.accent}"></span><span style="width:25%;background:${th.border2}"></span></div><span class="small">${th.label}</span></button>`).join('')}</div>
+        <div class="muted">Custom colors</div>
+        <div class="g2">${colorField('accent', 'Buttons & accent')}${colorField('bg', 'Background')}${colorField('panel', 'Panels')}${colorField('side', 'Side menu')}${colorField('text', 'Text')}${colorField('soft', 'Soft text')}</div>
+        ${readable ? '' : '<div class="small warn">Some text may be hard to read with these colors. Try a lighter text color or a darker background.</div>'}
+        <div class="btns"><button class="btn" data-act="themeReset">Reset to default</button></div></section>
+    </div></div>`;
+  },
+  mount(main) {
+    $$('[data-act-color]', main).forEach(inp => inp.addEventListener('input', async () => {
+      const ap = App.S.appearance || {};
+      const custom = { ...(ap.custom || {}), [inp.dataset.actColor]: inp.value };
+      if (inp.dataset.actColor === 'panel') custom.panel2 = mix(inp.value, custom.text || (THEMES[ap.theme] || THEMES.midnight).text, 0.06);
+      await App.save('appearance', { theme: ap.theme || 'midnight', custom });
+      App.applyTheme();
+    }));
+    $$('[data-act-color]', main).forEach(inp => inp.addEventListener('change', () => App.rerender()));
+  }
+};
+Object.assign(App.actions, {
+  async theme(el) { await App.save('appearance', { theme: el.dataset.t, custom: null }); App.applyTheme(); App.rerender(); },
+  async themeReset() { await App.save('appearance', { theme: 'midnight', custom: null }); App.applyTheme(); App.rerender(); },
+  async applyPort() {
+    const p = Number($('#portIn').value);
+    if (!(p >= 1024 && p <= 65535)) return App.toast('Pick a port between 1024 and 65535.', true);
+    await App.save('settings.overlayPort', p);
+    const r = await api.overlayRestart();
+    App.overlay = await api.overlayInfo();
+    App.toast(r.error ? r.error : 'Overlay server moved to port ' + p + '. Update your OBS links.', !!r.error);
+    App.rerender();
+  },
+  async exportData() { if (await api.exportData()) App.toast('Settings exported.'); },
+  async importData() { if (await api.importData()) location.reload(); },
+  async changeClientIdSettings() { if (confirm('Changing the Client ID logs you out. Continue?')) { await App.tw.logout(); App.renderSetup(); } }
+});

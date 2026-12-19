@@ -1,0 +1,170 @@
+'use strict';
+// Plain Node tests for the parts that don't need Electron: settings store, overlay server, web helpers, chat parser, bot.
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const { Store, DEFAULTS } = require('../src/main/store');
+const { createOverlayServer } = require('../src/main/server');
+const net = require('../src/main/net');
+const IRC = require('../src/renderer/irc');
+const { Bot, openPack, formatDuration } = require('../src/renderer/bot');
+
+let passed = 0;
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+function get(port, p) {
+  return new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: p }, (res) => {
+      let body = ''; res.on('data', d => (body += d)); res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'], body }));
+    }).on('error', reject);
+  });
+}
+
+test('store saves, merges defaults and survives a broken file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-'));
+  const f = path.join(dir, 'settings.json');
+  const s = new Store(f);
+  assert.strictEqual(s.get('chatOverlay.size'), DEFAULTS.chatOverlay.size);
+  s.set('discord.webhook', 'x'); s.set('new.deep.key', 5); s.saveNow();
+  const s2 = new Store(f);
+  assert.strictEqual(s2.get('discord.webhook'), 'x');
+  assert.strictEqual(s2.get('new.deep.key'), 5);
+  assert.strictEqual(s2.get('alerts.follow.enabled'), true);
+  fs.writeFileSync(f, '{ broken');
+  const s3 = new Store(f);
+  assert.strictEqual(s3.get('discord.webhook'), '');
+  assert.ok(fs.readdirSync(dir).some(n => n.includes('.broken-')));
+});
+
+test('overlay server serves pages, config, media and live events', async () => {
+  const media = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-m-'));
+  fs.writeFileSync(path.join(media, 'ding.mp3'), 'ID3');
+  const ov = createOverlayServer({ overlayDir: path.join(__dirname, '..', 'src', 'overlays'), mediaDir: media, getConfig: n => (n === 'chat' ? { size: 20 } : undefined) });
+  const port = await ov.listen(0).then(() => ov.server.address().port);
+  try {
+    let r = await get(port, '/overlay/chat'); assert.strictEqual(r.status, 200); assert.match(r.body, /Chat overlay/);
+    r = await get(port, '/overlay/alerts'); assert.strictEqual(r.status, 200);
+    r = await get(port, '/overlay/packs'); assert.strictEqual(r.status, 200);
+    r = await get(port, '/overlay/common.js'); assert.strictEqual(r.status, 200);
+    r = await get(port, '/config/chat'); assert.deepStrictEqual(JSON.parse(r.body), { size: 20 });
+    r = await get(port, '/config/nope'); assert.strictEqual(r.status, 404);
+    r = await get(port, '/media/ding.mp3'); assert.strictEqual(r.status, 200); assert.strictEqual(r.type, 'audio/mpeg');
+    r = await get(port, '/media/..%2F..%2Fetc%2Fpasswd'); assert.notStrictEqual(r.status, 200);
+    r = await get(port, '/overlay/../main/main.js'); assert.notStrictEqual(r.status, 200);
+    // live events
+    const got = await new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port, path: '/events/chat' }, (res) => {
+        let buf = '';
+        res.on('data', d => { buf += d; if (buf.includes('hello')) { res.destroy(); resolve(buf); } });
+        setTimeout(() => ov.broadcast('chat', { type: 'msg', text: 'hello' }), 100);
+      }).on('error', reject);
+    });
+    assert.match(got, /data: \{"type":"msg","text":"hello"\}/);
+  } finally { await ov.close(); }
+});
+
+test('web helpers only allow known hosts and real Discord webhooks', async () => {
+  assert.strictEqual(net.validWebhook('https://discord.com/api/webhooks/123456/abcDEF-_x'), true);
+  assert.strictEqual(net.validWebhook('https://evil.com/api/webhooks/1/a'), false);
+  assert.strictEqual(net.validWebhook('https://discord.com/api/webhooks/1/a?x=1'), false);
+  const r = await net.request({ url: 'https://example.com/' });
+  assert.strictEqual(r.error, 'Host not allowed');
+  const r2 = await net.request({ url: 'http://api.twitch.tv/helix' });
+  assert.strictEqual(r2.error, 'Host not allowed');
+});
+
+test('version compare handles betas', () => {
+  assert.strictEqual(net.newerVersion('0.1.0-beta.2', '0.1.0-beta.1'), true);
+  assert.strictEqual(net.newerVersion('v0.1.0', '0.1.0-beta.9'), true);
+  assert.strictEqual(net.newerVersion('0.1.0-beta.1', '0.1.0-beta.1'), false);
+  assert.strictEqual(net.newerVersion('0.0.9', '0.1.0-beta.1'), false);
+  assert.strictEqual(net.newerVersion('1.0.0', '0.9.9'), true);
+});
+
+test('chat parser reads tags, badges, emotes and actions', () => {
+  const line = '@badge-info=subscriber/8;badges=moderator/1,subscriber/6;color=#FF4500;display-name=Night_Owl;emotes=25:6-10;first-msg=0;id=abc-1;mod=1;subscriber=1;user-id=42 :night_owl!night_owl@night_owl.tmi.twitch.tv PRIVMSG #me :hello Kappa 😀 ok';
+  const m = IRC.toChat(IRC.parseLine(line));
+  assert.strictEqual(m.name, 'Night_Owl'); assert.strictEqual(m.login, 'night_owl');
+  assert.strictEqual(m.isMod, true); assert.strictEqual(m.isSub, true);
+  assert.deepStrictEqual(m.pieces.map(p => p.type), ['text', 'emote', 'text']);
+  assert.strictEqual(m.pieces[1].text, 'Kappa');
+  const act = IRC.toChat(IRC.parseLine(':a!a@a PRIVMSG #me :\u0001ACTION waves\u0001'));
+  assert.strictEqual(act.action, true); assert.strictEqual(act.text, 'waves');
+  const esc = IRC.parseLine('@msg=hi\\sthere\\:x :tmi PRIVMSG #me :x');
+  assert.strictEqual(esc.tags.msg, 'hi there;x');
+  // emote positions count code points: emoji before the emote
+  const em = IRC.toChat(IRC.parseLine('@emotes=25:2-6 :a!a@a PRIVMSG #me :😀 Kappa'));
+  assert.strictEqual(em.pieces.find(p => p.type === 'emote').text, 'Kappa');
+});
+
+test('chat parser reads subs, gifts and raids', () => {
+  const raid = IRC.toEvent(IRC.parseLine('@msg-id=raid;msg-param-displayName=Friend;msg-param-viewerCount=37;display-name=Friend :tmi.twitch.tv USERNOTICE #me'));
+  assert.deepStrictEqual([raid.kind, raid.user, raid.amount], ['raid', 'Friend', 37]);
+  const re = IRC.toEvent(IRC.parseLine('@msg-id=resub;msg-param-cumulative-months=9;display-name=Bob :tmi.twitch.tv USERNOTICE #me :love it'));
+  assert.deepStrictEqual([re.kind, re.months, re.message], ['resub', 9, 'love it']);
+  const gift = IRC.toEvent(IRC.parseLine('@msg-id=submysterygift;msg-param-mass-gift-count=5;display-name=Gen :tmi.twitch.tv USERNOTICE #me'));
+  assert.deepStrictEqual([gift.kind, gift.amount], ['gift', 5]);
+});
+
+test('bot answers commands with variables, permissions and cooldowns', () => {
+  const state = {
+    commands: [
+      { id: 'a', name: '!socials', aliases: ['!links'], reply: 'Hi {user}, links here ({count})', perm: 'everyone', userCd: 30, globalCd: 5, enabled: true },
+      { id: 'b', name: '!so', aliases: [], reply: 'Check out {target}!', perm: 'mods', userCd: 0, globalCd: 0, enabled: true },
+      { id: 'c', name: '!off', aliases: [], reply: 'x', perm: 'everyone', userCd: 0, globalCd: 0, enabled: false }
+    ],
+    builtins: { uptime: true, commandsList: true, cards: true },
+    packs: { cards: [{ id: 'k1' }, { id: 'k2' }], collections: { viewer: { k1: 2, k2: 1 } } },
+    stream: { live: true, startedAt: new Date(Date.now() - 3725000).toISOString(), game: 'Chess' },
+    channel: 'Me'
+  };
+  const bot = new Bot(() => state);
+  const viewer = { login: 'viewer', name: 'Viewer', text: '!socials' };
+  const t0 = 1_000_000;
+  assert.strictEqual(bot.handle(viewer, t0), 'Hi Viewer, links here (1)');
+  assert.strictEqual(bot.handle(viewer, t0 + 1000), null, 'global cooldown');
+  assert.strictEqual(bot.handle({ ...viewer, login: 'other', name: 'Other', text: '!LINKS' }, t0 + 6000), 'Hi Other, links here (2)');
+  assert.strictEqual(bot.handle(viewer, t0 + 12000), null, 'per-user cooldown');
+  assert.strictEqual(bot.handle({ ...viewer, isMod: true, text: '!socials' }, t0 + 12000), 'Hi Viewer, links here (3)', 'mods skip cooldowns');
+  assert.strictEqual(bot.handle({ ...viewer, text: '!so @Friend' }, t0), null, 'viewers cannot use mod commands');
+  assert.strictEqual(bot.handle({ ...viewer, isMod: true, text: '!so @Friend' }, t0), 'Check out Friend!');
+  assert.strictEqual(bot.handle({ ...viewer, text: '!off' }, t0), null);
+  assert.strictEqual(bot.handle({ ...viewer, text: 'hello' }, t0), null);
+  assert.match(bot.handle({ login: 'z', name: 'Z', text: '!uptime' }), /Me has been live for 1h 2m/);
+  assert.match(bot.handle({ login: 'z2', name: 'Z2', text: '!commands' }), /!socials .*!uptime/);
+  assert.strictEqual(bot.handle({ login: 'viewer', name: 'Viewer', text: '!cards' }), 'Viewer has 3 cards (2 of 2 different).');
+});
+
+test('timers wait for time and chat activity, and only post while live', () => {
+  const bot = new Bot(() => ({ commands: [], builtins: {}, stream: {} }));
+  const timers = [{ id: 't', enabled: true, message: 'Follow!', minutes: 10, minLines: 3 }];
+  const t0 = 5_000_000;
+  assert.deepStrictEqual(bot.dueTimers(timers, true, t0), []);
+  assert.deepStrictEqual(bot.dueTimers(timers, true, t0 + 11 * 60000), [], 'not enough chat yet');
+  for (let i = 0; i < 3; i++) bot.handle({ login: 'a', name: 'A', text: 'hi' }, t0);
+  assert.deepStrictEqual(bot.dueTimers(timers, false, t0 + 11 * 60000), [], 'offline');
+  assert.deepStrictEqual(bot.dueTimers(timers, true, t0 + 11 * 60000), ['Follow!']);
+  assert.deepStrictEqual(bot.dueTimers(timers, true, t0 + 12 * 60000), []);
+});
+
+test('card packs follow rarity odds', () => {
+  const cards = [{ id: 'c', name: 'C', rarity: 'common' }, { id: 'l', name: 'L', rarity: 'legendary' }];
+  let seed = 1; const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const counts = { c: 0, l: 0 };
+  for (let i = 0; i < 2000; i++) for (const c of openPack(cards, 3, rand)) counts[c.id]++;
+  const share = counts.l / (counts.c + counts.l);
+  assert.ok(share > 0.04 && share < 0.09, 'legendary share ' + share);
+  assert.deepStrictEqual(openPack([], 3), []);
+  assert.strictEqual(formatDuration(3725000), '1h 2m');
+});
+
+(async () => {
+  for (const [name, fn] of tests) {
+    try { await fn(); passed++; console.log('  ok  ' + name); }
+    catch (e) { console.log('  FAIL ' + name + '\n       ' + (e.stack || e).split('\n').slice(0, 3).join('\n       ')); process.exitCode = 1; }
+  }
+  console.log(`\n${passed}/${tests.length} passed`);
+})();

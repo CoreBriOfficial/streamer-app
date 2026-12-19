@@ -1,0 +1,199 @@
+'use strict';
+// Loads the app window in a test browser with a fake Twitch, clicks through every page,
+// and drives the real overlay server. Run: node test/ui.js  (needs Playwright installed)
+const path = require('path');
+const fs = require('fs');
+const { chromium } = require(process.env.PW || 'playwright');
+const { DEFAULTS } = require('../src/main/store');
+const { createOverlayServer } = require('../src/main/server');
+
+const OUT = process.env.SHOTS || path.join(__dirname, 'shots');
+fs.mkdirSync(OUT, { recursive: true });
+
+(async () => {
+  const state = structuredClone(DEFAULTS);
+  state.twitch.clientId = 'abcdefghijklmnopqrstuvwxyz1234';
+  state.rewardLinks = { r1: { action: 'pack', auto: true } };
+  const ov = createOverlayServer({
+    overlayDir: path.join(__dirname, '..', 'src', 'overlays'), mediaDir: OUT,
+    getConfig: (n) => n === 'chat' ? state.chatOverlay : n === 'alerts' ? { ...state.alerts, masterVolume: 0.8 } : n === 'packs' ? { cards: state.packs.cards, cardsPerPack: 3, accent: '#3DD9C1' } : undefined
+  });
+  await ov.listen(0);
+  const port = ov.server.address().port;
+
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const errors = [];
+  await ctx.exposeBinding('__emit', (_s, ch, d) => ov.broadcast(ch, d));
+  await ctx.addInitScript(({ state, port }) => {
+    if (location.protocol !== 'file:') return;
+    const S = state; window.__sent = []; window.__discord = [];
+    const getK = (k) => !k ? S : k.split('.').reduce((o, x) => o == null ? undefined : o[x], S);
+    const setK = (k, v) => { const p = k.split('.'); let o = S; for (let i = 0; i < p.length - 1; i++) { if (o[p[i]] == null) o[p[i]] = {}; o = o[p[i]]; } o[p[p.length - 1]] = v; };
+    const user = { id: '111', login: 'teststreamer', display_name: 'TestStreamer', profile_image_url: '', broadcaster_type: 'affiliate' };
+    const rewards = [
+      { id: 'r1', title: 'Open a Card Pack', cost: 1000, prompt: 'Pull a holo!', background_color: '#C79BFF', is_enabled: true, is_paused: false, is_user_input_required: false, global_cooldown_setting: { is_enabled: true, global_cooldown_seconds: 120 }, max_per_stream_setting: { is_enabled: false, max_per_stream: 0 }, max_per_user_per_stream_setting: { is_enabled: true, max_per_user_per_stream: 5 } },
+      { id: 'r2', title: 'Hydrate!', cost: 300, prompt: '', background_color: '#7FB7FF', is_enabled: true, is_paused: false, is_user_input_required: false, global_cooldown_setting: { is_enabled: false, global_cooldown_seconds: 0 }, max_per_stream_setting: { is_enabled: false, max_per_stream: 0 }, max_per_user_per_stream_setting: { is_enabled: false, max_per_user_per_stream: 0 } }
+    ];
+    const ok = (data, status = 200) => Promise.resolve({ ok: true, status, data });
+    window.api = {
+      get: async (k) => structuredClone(getK(k)), set: async (k, v) => { setK(k, structuredClone(v)); return true; },
+      getSecret: async () => ({ access: 'tok', refresh: 'ref', expiresAt: Date.now() + 3600e3 }), setSecret: async () => true,
+      config: async () => ({ appName: 'Streamer App', version: '0.1.0-beta.1', twitchClientId: '', updateRepo: 'me/app' }),
+      request: async ({ url, method = 'GET', body }) => {
+        const u = new URL(url); const p = u.pathname;
+        if (p.endsWith('/validate')) return ok({ login: 'teststreamer' });
+        if (p === '/helix/users') return ok({ data: [user] });
+        if (p === '/helix/streams') return ok({ data: [{ started_at: new Date(Date.now() - 5400e3).toISOString(), viewer_count: 42, title: 'Card pack night!', game_name: 'Just Chatting', thumbnail_url: 'https://x/{width}x{height}.jpg' }] });
+        if (p === '/helix/channels') return method === 'GET' ? ok({ data: [{ title: 'Card pack night!', game_name: 'Just Chatting', game_id: '509658', tags: ['English', 'Chill'] }] }) : ok(null, 204);
+        if (p === '/helix/chat/settings') return ok({ data: [{ slow_mode: method === 'PATCH' ? !!(body && body.slow_mode) : false, emote_mode: false, follower_mode: false, subscriber_mode: false }] });
+        if (p === '/helix/channel_points/custom_rewards') {
+          if (method === 'GET') return ok({ data: u.searchParams.get('only_manageable_rewards') === 'true' ? [rewards[0]] : rewards });
+          if (method === 'POST') { const r = { ...rewards[1], ...body, id: 'r' + (rewards.length + 1) }; rewards.push(r); return ok({ data: [r] }); }
+          if (method === 'PATCH') { const r = rewards.find(x => x.id === u.searchParams.get('id')); Object.assign(r, body); return ok({ data: [r] }); }
+          return ok(null, 204);
+        }
+        if (p.startsWith('/helix/channel_points/custom_rewards/redemptions')) return ok({ data: [] });
+        if (p === '/helix/eventsub/subscriptions') return ok({ data: [{}] }, 202);
+        if (p === '/helix/search/categories') return ok({ data: [{ id: '509658', name: 'Just Chatting' }, { id: '743', name: 'Chess' }] });
+        if (p === '/helix/clips') return ok({ data: [{ id: 'c', edit_url: 'https://clips.twitch.tv/x/edit' }] });
+        if (p === '/helix/streams/markers') return ok({ data: [{}] });
+        return { ok: false, status: 404, data: { message: 'not faked: ' + p } };
+      },
+      discordPost: async (o) => { window.__discord.push(o); return { ok: true, status: 200, data: { id: 'm1' } }; },
+      discordValid: async (u) => /^https:\/\/discord\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(u),
+      emit: async (ch, d) => window.__emit(ch, d),
+      overlayInfo: async () => ({ port, base: 'http://127.0.0.1:' + port, viewers: { chat: 1, alerts: 1, packs: 1 } }),
+      overlayRestart: async () => ({ port }), copy: async () => true, open: async () => true,
+      checkUpdate: async () => ({ available: true, version: '0.1.0-beta.2', notes: '- Faster chat\n- New alert style', url: 'https://github.com/me/app/releases' }),
+      pickMedia: async () => null, savePng: async () => true, exportData: async () => true, importData: async () => false
+    };
+    // Fake Twitch sockets
+    class FakeWS {
+      constructor(url) { this.url = url; this.readyState = 0; setTimeout(() => { this.readyState = 1; this.onopen && this.onopen(); if (url.includes('eventsub')) this.welcome(); }, 30); }
+      recv(s) { this.onmessage && this.onmessage({ data: s }); }
+      send(s) {
+        if (s.startsWith('JOIN')) setTimeout(() => {
+          this.recv(':tmi.twitch.tv 001 teststreamer :Welcome\r\n:teststreamer!teststreamer@teststreamer.tmi.twitch.tv JOIN #teststreamer');
+          const lines = [
+            '@badges=subscriber/6;color=#F5B544;display-name=nightowl;emotes=25:15-19;id=m1;subscriber=1 :nightowl!nightowl@x PRIVMSG #teststreamer :what a play :) Kappa',
+            '@badges=vip/1;color=#FF8FA3;display-name=pixelpal;id=m2 :pixelpal!pixelpal@x PRIVMSG #teststreamer :new overlay looks so good',
+            '@badges=;color=;display-name=newbie42;id=m3;first-msg=1 :newbie42!newbie42@x PRIVMSG #teststreamer :!socials',
+            '@msg-id=raid;msg-param-displayName=StreamFriend;msg-param-viewerCount=25;display-name=StreamFriend :tmi.twitch.tv USERNOTICE #teststreamer',
+            '@msg-id=resub;msg-param-cumulative-months=7;display-name=nightowl :tmi.twitch.tv USERNOTICE #teststreamer :love this channel',
+            '@badges=;bits=100;display-name=viewer_one;id=m4 :viewer_one!viewer_one@x PRIVMSG #teststreamer :cheer100 GG'
+          ];
+          lines.forEach((l, i) => setTimeout(() => this.recv(l), 150 + i * 120));
+        }, 20);
+        if (s.startsWith('PRIVMSG')) window.__sent.push(s);
+      }
+      welcome() {
+        const msg = (type, payload) => this.recv(JSON.stringify({ metadata: { message_type: type }, payload }));
+        msg('session_welcome', { session: { id: 's1', keepalive_timeout_seconds: 600 } });
+        setTimeout(() => msg('notification', { subscription: { type: 'channel.follow' }, event: { user_name: 'newbie42' } }), 400);
+        setTimeout(() => msg('notification', { subscription: { type: 'channel.channel_points_custom_reward_redemption.add' }, event: { id: 'red1', user_name: 'cardfan', user_login: 'cardfan', user_input: '', status: 'unfulfilled', reward: { id: 'r1', title: 'Open a Card Pack', cost: 1000 } } }), 700);
+        setTimeout(() => msg('notification', { subscription: { type: 'channel.channel_points_custom_reward_redemption.add' }, event: { id: 'red2', user_name: 'pixelpal', user_login: 'pixelpal', user_input: 'play Hades next', status: 'unfulfilled', reward: { id: 'r9', title: 'Pick my next game', cost: 500 } } }), 900);
+      }
+      close() { this.readyState = 3; }
+    }
+    window.WebSocket = FakeWS;
+  }, { state, port });
+
+  const page = await ctx.newPage();
+  page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|static-cdn|net::ERR/.test(m.text())) errors.push(m.text()); });
+  page.on('pageerror', e => errors.push(String(e.stack || e)));
+  page.on('dialog', d => d.accept());
+
+  // overlay tabs (as OBS would load them)
+  const ovPages = {};
+  for (const k of ['chat', 'alerts', 'packs']) {
+    const p = await ctx.newPage(); await p.setViewportSize({ width: 1280, height: 720 });
+    p.on('pageerror', e => errors.push('[' + k + ' overlay] ' + e));
+    await p.goto(`http://127.0.0.1:${port}/overlay/${k}`); ovPages[k] = p;
+  }
+
+  await page.bringToFront();
+  await page.goto('file://' + path.join(__dirname, '..', 'src', 'renderer', 'index.html'));
+  await page.waitForSelector('text=Signed in with Twitch as TestStreamer', { timeout: 8000 });
+  await page.waitForTimeout(1800);
+
+  const check = (cond, msg) => { if (!cond) { errors.push('CHECK FAILED: ' + msg); } };
+  check(await page.locator('#dashChat .chatline').count() >= 5, 'chat lines on dashboard');
+  check(await page.locator('#dashChat img.e').count() === 1, 'emote image rendered');
+  const sent = await page.evaluate(() => window.__sent);
+  check(sent.some(s => s.includes('Follow me everywhere')), 'bot answered !socials: ' + JSON.stringify(sent));
+  check(await page.locator('text=Version 0.1.0-beta.2 is ready').count() === 1, 'update banner');
+  await page.screenshot({ path: path.join(OUT, '1-dashboard.png') });
+
+  // send a chat message that triggers a command
+  await page.fill('#dashChatIn', '!lurk');
+  await page.press('#dashChatIn', 'Enter');
+  await page.waitForTimeout(700);
+  check((await page.evaluate(() => window.__sent)).some(s => s.includes('is lurking')), 'bot answered own !lurk');
+
+  const pages = ['live', 'commands', 'chatoverlay', 'points', 'widgets', 'discord', 'schedule', 'settings'];
+  for (const [i, pg] of pages.entries()) {
+    await page.click(`nav.side a[data-page="${pg}"]`);
+    await page.waitForTimeout(pg === 'points' ? 700 : 350);
+    await page.screenshot({ path: path.join(OUT, `${i + 2}-${pg}.png`), fullPage: true });
+  }
+
+  // Live page: queue has the unlinked redemption; mark it done
+  await page.click('nav.side a[data-page="live"]'); await page.waitForTimeout(300);
+  check(await page.locator('#liveQueue .item').count() === 1, 'one redemption waiting (pack one was auto-done)');
+  await page.click('#liveQueue button:has-text("Done")'); await page.waitForTimeout(200);
+  check(await page.locator('#liveQueue .item').count() === 0, 'queue cleared');
+  await page.click('[data-act="chatMode"][data-k="slow_mode"]'); await page.waitForTimeout(200);
+  await page.fill('#liveTitle', 'New title'); await page.click('[data-act="updateInfo"]'); await page.waitForTimeout(300);
+  check(await page.locator('#toast:has-text("Stream info updated")').count() === 1, 'stream info updated toast');
+
+  // Commands: create and save
+  await page.click('nav.side a[data-page="commands"]'); await page.waitForTimeout(200);
+  await page.click('[data-act="cmdNew"]'); await page.fill('#cName', 'hype'); await page.fill('#cReply', 'HYPE {user}!'); await page.click('[data-act="cmdSave"]');
+  await page.waitForTimeout(200);
+  check(await page.locator('table.t td:has-text("!hype")').count() === 1, 'new command saved');
+  await page.click('[data-act="cmdTab"][data-t="timers"]'); await page.waitForTimeout(150);
+  await page.screenshot({ path: path.join(OUT, '10-timers.png') });
+
+  // Channel points: create a reward
+  await page.click('nav.side a[data-page="points"]'); await page.waitForTimeout(500);
+  await page.click('[data-act="rwNew"]'); await page.fill('#rTitle', 'Airhorn'); await page.selectOption('#rAction', 'alert'); await page.click('[data-act="rwSave"]');
+  await page.waitForTimeout(600);
+  check(await page.locator('table.t td:has-text("Airhorn")').count() === 1, 'reward created');
+
+  // Widgets: fire test alerts and a pack into the overlays
+  await page.click('nav.side a[data-page="widgets"]'); await page.waitForTimeout(300);
+  await page.click('[data-act="alertTest"][data-k="raid"]');
+  await page.click('[data-act="packTest"]');
+  await page.click('nav.side a[data-page="chatoverlay"]'); await page.waitForTimeout(300);
+  await page.click('[data-act="testChat"]');
+  await page.waitForTimeout(900);
+  await ovPages.alerts.screenshot({ path: path.join(OUT, '11-overlay-alerts.png') });
+  await page.waitForTimeout(2500);
+  await ovPages.packs.screenshot({ path: path.join(OUT, '12-overlay-packs.png') });
+  await ovPages.chat.screenshot({ path: path.join(OUT, '13-overlay-chat.png') });
+  check(await ovPages.chat.locator('.m').count() >= 4, 'chat overlay received messages: ' + await ovPages.chat.locator('.m').count());
+  check(await ovPages.packs.locator('.card.flip').count() >= 1, 'pack cards flipped');
+
+  // Discord: test post and schedule post
+  await page.click('nav.side a[data-page="discord"]'); await page.waitForTimeout(200);
+  await page.fill('input[data-bind="discord.webhook"]', 'https://discord.com/api/webhooks/123/abc_DEF');
+  await page.locator('input[data-bind="discord.webhook"]').dispatchEvent('change');
+  await page.click('[data-act="dcPostNow"]'); await page.waitForTimeout(300);
+  await page.click('nav.side a[data-page="schedule"]'); await page.waitForTimeout(300);
+  await page.click('[data-act="schPost"]'); await page.waitForTimeout(300);
+  const dc = await page.evaluate(() => window.__discord);
+  check(dc.length === 2 && dc[0].payload.embeds[0].title === "Card pack night!" && dc[1].png && dc[1].png.length > 1000, 'discord posts: ' + JSON.stringify(dc.map(d => d.payload.content)));
+
+  // Settings: theme switch
+  await page.click('nav.side a[data-page="settings"]'); await page.waitForTimeout(200);
+  await page.click('[data-act="theme"][data-t="grape"]'); await page.waitForTimeout(200);
+  await page.screenshot({ path: path.join(OUT, '14-settings-grape.png'), fullPage: true });
+  await page.click('[data-act="theme"][data-t="daylight"]'); await page.waitForTimeout(200);
+  await page.click('nav.side a[data-page="dashboard"]'); await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(OUT, '15-dashboard-daylight.png') });
+
+  await browser.close(); await ov.close();
+  if (errors.length) { console.log('PROBLEMS:\n' + errors.join('\n')); process.exitCode = 1; }
+  else console.log('UI test passed. Screenshots in ' + OUT);
+})().catch(e => { console.error(e); process.exit(1); });

@@ -1,0 +1,300 @@
+// Twitch login, API calls, chat (IRC over WebSocket) and EventSub (follows, redemptions, going live).
+(function (root) {
+  'use strict';
+  const SCOPES = [
+    'chat:read', 'chat:edit',
+    'channel:manage:redemptions', 'channel:read:redemptions',
+    'moderator:read:followers', 'channel:manage:broadcast',
+    'clips:edit', 'moderator:manage:chat_settings',
+    'bits:read', 'channel:read:subscriptions'
+  ];
+
+  class Emitter {
+    constructor() { this.handlers = {}; }
+    on(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); return () => this.off(ev, fn); }
+    off(ev, fn) { this.handlers[ev] = (this.handlers[ev] || []).filter(f => f !== fn); }
+    emit(ev, ...a) { for (const f of this.handlers[ev] || []) { try { f(...a); } catch (e) { console.error(e); } } }
+  }
+
+  class TwitchClient extends Emitter {
+    constructor(api) {
+      super();
+      this.api = api;
+      this.clientId = '';
+      this.tok = null; // { access, refresh, expiresAt }
+      this.user = null; // { id, login, name, image }
+      this.stream = { live: false, startedAt: null, title: '', game: '', gameId: '', viewers: 0 };
+      this.chatWs = null; this.esWs = null;
+      this.chatState = 'off'; this.esState = 'off';
+      this.chatRetry = 0; this.esRetry = 0;
+      this.stopped = true;
+    }
+
+    async load(clientId) {
+      this.clientId = clientId;
+      this.tok = await this.api.getSecret('twitchToken');
+      if (!this.tok || !clientId) return false;
+      const ok = await this.validate();
+      if (!ok) return false;
+      await this.loadUser();
+      return !!this.user;
+    }
+
+    // ---- Device code login ----
+    async startLogin() {
+      const r = await this.api.request({ url: 'https://id.twitch.tv/oauth2/device', method: 'POST', form: { client_id: this.clientId, scopes: SCOPES.join(' ') } });
+      if (!r.ok) throw new Error(r.data && r.data.message ? r.data.message : 'Twitch did not accept the Client ID. Check it in Settings.');
+      return r.data; // device_code, user_code, verification_uri, interval, expires_in
+    }
+
+    async pollLogin(device, isCancelled) {
+      const until = Date.now() + (device.expires_in || 1800) * 1000;
+      let wait = Math.max(5, device.interval || 5) * 1000;
+      while (Date.now() < until) {
+        await new Promise(r => setTimeout(r, wait));
+        if (isCancelled && isCancelled()) throw new Error('cancelled');
+        const r = await this.api.request({
+          url: 'https://id.twitch.tv/oauth2/token', method: 'POST',
+          form: { client_id: this.clientId, scopes: SCOPES.join(' '), device_code: device.device_code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }
+        });
+        if (r.ok && r.data && r.data.access_token) {
+          await this.saveToken(r.data);
+          await this.loadUser();
+          return this.user;
+        }
+        const msg = r.data && r.data.message;
+        if (msg === 'authorization_pending') continue;
+        if (msg === 'slow_down') { wait += 5000; continue; }
+        throw new Error(msg === 'expired_token' ? 'The code expired. Try again.' : (msg || 'Login failed.'));
+      }
+      throw new Error('The code expired. Try again.');
+    }
+
+    async saveToken(d) {
+      this.tok = { access: d.access_token, refresh: d.refresh_token, expiresAt: Date.now() + (d.expires_in || 3600) * 1000 };
+      await this.api.setSecret('twitchToken', this.tok);
+    }
+
+    async refresh() {
+      if (!this.tok || !this.tok.refresh) return false;
+      const r = await this.api.request({ url: 'https://id.twitch.tv/oauth2/token', method: 'POST', form: { client_id: this.clientId, grant_type: 'refresh_token', refresh_token: this.tok.refresh } });
+      if (!r.ok || !r.data || !r.data.access_token) return false;
+      await this.saveToken(r.data);
+      return true;
+    }
+
+    async validate() {
+      const r = await this.api.request({ url: 'https://id.twitch.tv/oauth2/validate', headers: { Authorization: 'OAuth ' + this.tok.access } });
+      if (r.ok) return true;
+      if (r.status === 401) return this.refresh();
+      return false;
+    }
+
+    async logout() {
+      this.stop();
+      if (this.tok) await this.api.request({ url: 'https://id.twitch.tv/oauth2/revoke', method: 'POST', form: { client_id: this.clientId, token: this.tok.access } });
+      this.tok = null; this.user = null;
+      await this.api.setSecret('twitchToken', null);
+    }
+
+    // ---- Helix API ----
+    async helix(method, path, { query, body } = {}, retried = false) {
+      const qs = query ? '?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== '')).toString() : '';
+      const r = await this.api.request({
+        url: 'https://api.twitch.tv/helix/' + path + qs, method,
+        headers: { Authorization: 'Bearer ' + (this.tok && this.tok.access), 'Client-Id': this.clientId },
+        body
+      });
+      if (r.status === 401 && !retried && await this.refresh()) return this.helix(method, path, { query, body }, true);
+      if (!r.ok) {
+        const msg = (r.data && (r.data.message || r.data.error)) || r.error || ('Twitch error ' + r.status);
+        const err = new Error(msg); err.status = r.status; throw err;
+      }
+      return r.data;
+    }
+
+    async loadUser() {
+      const d = await this.helix('GET', 'users');
+      const u = d.data && d.data[0];
+      if (!u) return null;
+      this.user = { id: u.id, login: u.login, name: u.display_name, image: u.profile_image_url, type: u.broadcaster_type };
+      return this.user;
+    }
+
+    async refreshStream() {
+      if (!this.user) return this.stream;
+      const [s, c] = await Promise.all([
+        this.helix('GET', 'streams', { query: { user_id: this.user.id } }).catch(() => ({ data: [] })),
+        this.helix('GET', 'channels', { query: { broadcaster_id: this.user.id } }).catch(() => ({ data: [] }))
+      ]);
+      const live = s.data && s.data[0];
+      const ch = c.data && c.data[0];
+      const was = this.stream.live;
+      this.stream = {
+        live: !!live,
+        startedAt: live ? live.started_at : null,
+        viewers: live ? live.viewer_count : 0,
+        title: (ch && ch.title) || (live && live.title) || '',
+        game: (ch && ch.game_name) || (live && live.game_name) || '',
+        gameId: (ch && ch.game_id) || '',
+        tags: (ch && ch.tags) || [],
+        thumb: live ? live.thumbnail_url.replace('{width}', '640').replace('{height}', '360') : ''
+      };
+      this.emit('stream', this.stream, was);
+      return this.stream;
+    }
+
+    updateChannel(fields) { return this.helix('PATCH', 'channels', { query: { broadcaster_id: this.user.id }, body: fields }); }
+    searchCategories(q) { return this.helix('GET', 'search/categories', { query: { query: q, first: 8 } }).then(d => d.data || []); }
+    createClip() { return this.helix('POST', 'clips', { query: { broadcaster_id: this.user.id } }); }
+    createMarker(description) { return this.helix('POST', 'streams/markers', { body: { user_id: this.user.id, description: description || '' } }); }
+    chatSettings(fields) { return this.helix('PATCH', 'chat/settings', { query: { broadcaster_id: this.user.id, moderator_id: this.user.id }, body: fields }); }
+    getChatSettings() { return this.helix('GET', 'chat/settings', { query: { broadcaster_id: this.user.id, moderator_id: this.user.id } }).then(d => d.data && d.data[0]); }
+
+    // Rewards the app created (Twitch only lets an app change those).
+    listRewards(onlyManageable = true) { return this.helix('GET', 'channel_points/custom_rewards', { query: { broadcaster_id: this.user.id, only_manageable_rewards: onlyManageable ? 'true' : 'false' } }).then(d => d.data || []); }
+    createReward(body) { return this.helix('POST', 'channel_points/custom_rewards', { query: { broadcaster_id: this.user.id }, body }).then(d => d.data && d.data[0]); }
+    updateReward(id, body) { return this.helix('PATCH', 'channel_points/custom_rewards', { query: { broadcaster_id: this.user.id, id }, body }).then(d => d.data && d.data[0]); }
+    deleteReward(id) { return this.helix('DELETE', 'channel_points/custom_rewards', { query: { broadcaster_id: this.user.id, id } }); }
+    listRedemptions(rewardId) { return this.helix('GET', 'channel_points/custom_rewards/redemptions', { query: { broadcaster_id: this.user.id, reward_id: rewardId, status: 'UNFULFILLED', first: 50 } }).then(d => d.data || []); }
+    setRedemption(rewardId, id, status) { return this.helix('PATCH', 'channel_points/custom_rewards/redemptions', { query: { broadcaster_id: this.user.id, reward_id: rewardId, id }, body: { status } }); }
+
+    // ---- Chat over IRC WebSocket ----
+    start() {
+      this.stopped = false;
+      this.connectChat();
+      this.connectEventSub();
+    }
+    stop() {
+      this.stopped = true;
+      try { this.chatWs && this.chatWs.close(); } catch {}
+      try { this.esWs && this.esWs.close(); } catch {}
+      this.chatWs = null; this.esWs = null;
+      clearTimeout(this.esWatch);
+    }
+
+    setChatState(s, detail) { this.chatState = s; this.emit('chatState', s, detail); }
+    setEsState(s, detail) { this.esState = s; this.emit('esState', s, detail); }
+
+    connectChat() {
+      if (this.stopped || !this.user) return;
+      this.setChatState('connecting');
+      const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
+      this.chatWs = ws;
+      ws.onopen = () => {
+        ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
+        ws.send('PASS oauth:' + this.tok.access);
+        ws.send('NICK ' + this.user.login);
+        ws.send('JOIN #' + this.user.login);
+      };
+      ws.onmessage = (ev) => {
+        for (const line of String(ev.data).split('\r\n')) {
+          if (!line) continue;
+          const p = IRC.parseLine(line);
+          if (p.command === 'PING') { ws.send('PONG :' + p.trailing); continue; }
+          if (p.command === '001') { this.chatRetry = 0; }
+          if (p.command === 'JOIN') this.setChatState('connected');
+          if (p.command === 'RECONNECT') { ws.close(); continue; }
+          if (p.command === 'NOTICE' && /authentication failed|improperly formatted auth/i.test(p.trailing)) {
+            this.refresh().then(ok => { if (!ok) this.setChatState('error', 'Twitch login expired. Log in again.'); });
+            ws.close();
+            continue;
+          }
+          const chat = IRC.toChat(p);
+          if (chat) { this.emit('chat', chat); continue; }
+          const ev2 = IRC.toEvent(p);
+          if (ev2) { this.emit('event', ev2); continue; }
+          if (p.command === 'CLEARMSG') this.emit('clear', { id: p.tags['target-msg-id'] });
+          if (p.command === 'CLEARCHAT') this.emit('clear', { login: p.trailing || null });
+        }
+      };
+      ws.onclose = () => {
+        if (this.chatWs !== ws) return;
+        this.setChatState('reconnecting');
+        if (this.stopped) return this.setChatState('off');
+        const wait = Math.min(30000, 1000 * Math.pow(2, this.chatRetry++));
+        setTimeout(() => this.connectChat(), wait);
+      };
+      ws.onerror = () => {};
+    }
+
+    say(text) {
+      text = String(text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 480);
+      if (!text || !this.chatWs || this.chatWs.readyState !== 1) return false;
+      this.chatWs.send(`PRIVMSG #${this.user.login} :${text}`);
+      return true;
+    }
+
+    // ---- EventSub WebSocket ----
+    connectEventSub(url) {
+      if (this.stopped || !this.user) return;
+      this.setEsState('connecting');
+      const ws = new WebSocket(url || 'wss://eventsub.wss.twitch.tv/ws');
+      const isReconnect = !!url;
+      const old = this.esWs;
+      this.esWs = ws;
+      let keepalive = 30;
+      const watch = () => { clearTimeout(this.esWatch); this.esWatch = setTimeout(() => { if (this.esWs === ws) ws.close(); }, (keepalive + 10) * 1000); };
+      ws.onmessage = async (ev) => {
+        watch();
+        let m; try { m = JSON.parse(ev.data); } catch { return; }
+        const type = m.metadata && m.metadata.message_type;
+        if (type === 'session_welcome') {
+          keepalive = m.payload.session.keepalive_timeout_seconds || 30;
+          this.esRetry = 0;
+          if (isReconnect && old) { try { old.onclose = null; old.close(); } catch {} }
+          if (!isReconnect) await this.subscribeAll(m.payload.session.id);
+          this.setEsState('connected');
+        } else if (type === 'session_reconnect') {
+          this.connectEventSub(m.payload.session.reconnect_url);
+        } else if (type === 'notification') {
+          this.handleNotification(m.payload.subscription.type, m.payload.event);
+        } else if (type === 'revocation') {
+          this.emit('warning', 'Twitch stopped sending ' + m.payload.subscription.type + ' events (' + m.payload.subscription.status + ').');
+        }
+      };
+      ws.onclose = () => {
+        if (this.esWs !== ws) return;
+        clearTimeout(this.esWatch);
+        if (this.stopped) return this.setEsState('off');
+        this.setEsState('reconnecting');
+        const wait = Math.min(30000, 1000 * Math.pow(2, this.esRetry++));
+        setTimeout(() => this.connectEventSub(), wait);
+      };
+      ws.onerror = () => {};
+    }
+
+    async subscribeAll(sessionId) {
+      const id = this.user.id;
+      const subs = [
+        ['channel.follow', '2', { broadcaster_user_id: id, moderator_user_id: id }],
+        ['channel.channel_points_custom_reward_redemption.add', '1', { broadcaster_user_id: id }],
+        ['stream.online', '1', { broadcaster_user_id: id }],
+        ['stream.offline', '1', { broadcaster_user_id: id }],
+        ['channel.update', '2', { broadcaster_user_id: id }]
+      ];
+      const failed = [];
+      for (const [type, version, condition] of subs) {
+        try {
+          await this.helix('POST', 'eventsub/subscriptions', { body: { type, version, condition, transport: { method: 'websocket', session_id: sessionId } } });
+        } catch (e) {
+          // Channel points need Affiliate or Partner; others should work for everyone.
+          failed.push(type + ': ' + e.message);
+        }
+      }
+      if (failed.length) this.emit('warning', 'Some live events are not available: ' + failed.join('; '));
+    }
+
+    handleNotification(type, e) {
+      if (type === 'channel.follow') this.emit('event', { kind: 'follow', user: e.user_name });
+      else if (type === 'channel.channel_points_custom_reward_redemption.add') {
+        this.emit('event', { kind: 'redeem', user: e.user_name, login: e.user_login, reward: e.reward.title, rewardId: e.reward.id, redemptionId: e.id, input: e.user_input || '', cost: e.reward.cost, status: e.status });
+      } else if (type === 'stream.online') { this.refreshStream().then(() => this.emit('online')); }
+      else if (type === 'stream.offline') { this.refreshStream().then(() => this.emit('offline')); }
+      else if (type === 'channel.update') { this.stream.title = e.title; this.stream.game = e.category_name; this.stream.gameId = e.category_id; this.emit('stream', this.stream, this.stream.live); }
+    }
+  }
+
+  root.TwitchClient = TwitchClient;
+  root.TWITCH_SCOPES = SCOPES;
+})(this);

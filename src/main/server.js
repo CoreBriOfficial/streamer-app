@@ -1,0 +1,98 @@
+'use strict';
+// Local overlay server for OBS browser sources. Binds to 127.0.0.1 only.
+// Overlays get live events through Server-Sent Events, so no extra packages are needed.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4'
+};
+const OVERLAYS = { chat: 'chat.html', alerts: 'alerts.html', packs: 'packs.html' };
+
+function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }) {
+  const clients = new Map(); // channel -> Set(res)
+
+  function send(res, status, type, body, extra = {}) {
+    res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', ...extra });
+    res.end(body);
+  }
+
+  function serveFile(res, file) {
+    fs.readFile(file, (err, buf) => {
+      if (err) return send(res, 404, 'text/plain', 'Not found');
+      send(res, 200, TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', buf);
+    });
+  }
+
+  const server = http.createServer((req, res) => {
+    let url;
+    try { url = new URL(req.url, 'http://127.0.0.1'); } catch { return send(res, 400, 'text/plain', 'Bad request'); }
+    const p = url.pathname;
+    if (req.method !== 'GET') return send(res, 405, 'text/plain', 'Method not allowed');
+
+    if (p === '/' ) return send(res, 200, 'text/plain', 'Streamer App overlay server is running.');
+
+    const ov = p.match(/^\/overlay\/([a-z]+)\/?$/);
+    if (ov && OVERLAYS[ov[1]]) return serveFile(res, path.join(overlayDir, OVERLAYS[ov[1]]));
+    if (p === '/overlay/common.js') return serveFile(res, path.join(overlayDir, 'common.js'));
+
+    const cfg = p.match(/^\/config\/([a-z]+)$/);
+    if (cfg) {
+      const data = getConfig(cfg[1]);
+      if (data === undefined) return send(res, 404, 'application/json', '{}');
+      return send(res, 200, 'application/json', JSON.stringify(data));
+    }
+
+    const media = p.match(/^\/media\/([^/]+)$/);
+    if (media) {
+      const name = path.basename(decodeURIComponent(media[1]));
+      if (!/^[\w.-]+$/.test(name)) return send(res, 400, 'text/plain', 'Bad name');
+      return serveFile(res, path.join(mediaDir, name));
+    }
+
+    const ev = p.match(/^\/events\/([a-z]+)$/);
+    if (ev) {
+      const ch = ev[1];
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+      res.write('retry: 2000\n\n');
+      if (!clients.has(ch)) clients.set(ch, new Set());
+      clients.get(ch).add(res);
+      req.on('close', () => clients.get(ch).delete(res));
+      return;
+    }
+    send(res, 404, 'text/plain', 'Not found');
+  });
+
+  const beat = setInterval(() => {
+    for (const set of clients.values()) for (const res of set) res.write(': ping\n\n');
+  }, 25000);
+  server.on('close', () => clearInterval(beat));
+
+  function broadcast(channel, data) {
+    const set = clients.get(channel);
+    if (!set) return 0;
+    const msg = 'data: ' + JSON.stringify(data) + '\n\n';
+    for (const res of set) res.write(msg);
+    return set.size;
+  }
+
+  function listen(port) {
+    return new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', () => { log('Overlay server on ' + port); resolve(port); });
+    });
+  }
+
+  function viewers() {
+    const out = {};
+    for (const [k, v] of clients) out[k] = v.size;
+    return out;
+  }
+
+  return { server, listen, broadcast, viewers, close: () => new Promise(r => server.close(r)) };
+}
+
+module.exports = { createOverlayServer };

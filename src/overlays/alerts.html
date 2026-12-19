@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Alerts overlay</title>
+<style>
+  :root { --accent: #3DD9C1; --bg: #12141A; --text: #ECEDEF; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; font-family: Inter, "Segoe UI", sans-serif; }
+  #stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .box { background: var(--bg); color: var(--text); border: 3px solid var(--accent); border-radius: 22px; padding: 26px 44px; text-align: center; max-width: 70%; box-shadow: 0 16px 50px rgba(0,0,0,.5); }
+  .box .t { font-size: 46px; font-weight: 800; line-height: 1.15; }
+  .box .t b { color: var(--accent); }
+  .box .s { font-size: 24px; opacity: .75; margin-top: 10px; }
+  .slide-in { animation: slideIn .55s cubic-bezier(.2,1.2,.4,1) both; } .slide-out { animation: slideOut .45s ease-in both; }
+  .pop-in { animation: popIn .45s cubic-bezier(.3,1.6,.6,1) both; } .pop-out { animation: popOut .35s ease-in both; }
+  .fade-in { animation: fadeIn .5s both; } .fade-out { animation: fadeOut .5s both; }
+  @keyframes slideIn { from { opacity: 0; transform: translateY(80px); } }
+  @keyframes slideOut { to { opacity: 0; transform: translateY(-60px); } }
+  @keyframes popIn { from { opacity: 0; transform: scale(.6); } }
+  @keyframes popOut { to { opacity: 0; transform: scale(.8); } }
+  @keyframes fadeIn { from { opacity: 0; } }
+  @keyframes fadeOut { to { opacity: 0; } }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script src="/overlay/common.js"></script>
+<script>
+(async function () {
+  const stage = document.getElementById('stage');
+  let cfg = {};
+  const queue = [];
+  let busy = false;
+
+  async function loadConfig() {
+    cfg = await OV.config('alerts');
+    const s = cfg.style || {};
+    const r = document.documentElement.style;
+    r.setProperty('--accent', s.accent || '#3DD9C1'); r.setProperty('--bg', s.bg || '#12141A'); r.setProperty('--text', s.text || '#ECEDEF');
+  }
+
+  // Bold the first word (the viewer's name) when the message starts with it.
+  function format(text, user) {
+    const safe = OV.esc(text);
+    return safe;
+  }
+
+  async function show(a) {
+    const vol = (a.volume ?? 0.7) * (cfg.masterVolume ?? 0.8);
+    if (a.soundOnly) { OV.play(a.sound, vol); await OV.sleep(400); return; }
+    const anim = (cfg.style && cfg.style.animation) || 'slide';
+    const box = document.createElement('div');
+    box.className = 'box ' + anim + '-in';
+    const words = OV.esc(a.text).split(' ');
+    box.innerHTML = `<div class="t"><b>${words.shift() || ''}</b> ${words.join(' ')}</div>${a.sub ? `<div class="s">${OV.esc(a.sub)}</div>` : ''}`;
+    stage.appendChild(box);
+    OV.play(a.sound, vol);
+    await OV.sleep(Math.max(2, Number(a.duration) || 5) * 1000);
+    box.className = 'box ' + anim + '-out';
+    await OV.sleep(550);
+    box.remove();
+    await OV.sleep(300);
+  }
+
+  async function run() {
+    if (busy) return;
+    busy = true;
+    while (queue.length) await show(queue.shift());
+    busy = false;
+  }
+
+  await loadConfig();
+  OV.listen('alerts', (d) => {
+    if (d.type === 'config') return loadConfig();
+    queue.push(d); run();
+  });
+})();
+</script>
+</body>
+</html>

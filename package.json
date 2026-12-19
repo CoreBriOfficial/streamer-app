@@ -1,0 +1,34 @@
+{
+  "name": "streamer-app",
+  "productName": "Streamer App",
+  "version": "0.1.0-beta.1",
+  "description": "All-in-one Twitch streaming companion: chat, commands, alerts, overlays, channel points, Discord and schedule.",
+  "main": "src/main/main.js",
+  "author": "[YOUR NAME]",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run.js",
+    "dist": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.streamer.beta",
+    "productName": "Streamer App",
+    "artifactName": "Streamer-App-Setup-${version}.${ext}",
+    "files": ["src/**/*", "package.json", "app.config.json"],
+    "directories": { "output": "dist" },
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Streamer App"
+    }
+  }
+}

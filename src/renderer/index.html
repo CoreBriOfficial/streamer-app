@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://static-cdn.jtvnw.net http://127.0.0.1:*; media-src 'self' http://127.0.0.1:*; connect-src wss://irc-ws.chat.twitch.tv wss://eventsub.wss.twitch.tv wss://eventsub.wss.twitch.tv:*; frame-src http://127.0.0.1:*">
+<title>Streamer App</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="root"></div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+<script src="irc.js"></script>
+<script src="bot.js"></script>
+<script src="twitch.js"></script>
+<script src="app.js"></script>
+<script src="pages.js"></script>
+</body>
+</html>
