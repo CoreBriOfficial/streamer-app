@@ -10,7 +10,7 @@
   .m { background: var(--bg); border-radius: var(--radius); padding: .4em .65em; line-height: 1.35; word-wrap: break-word; max-width: 100%; box-sizing: border-box; transition: opacity .6s, transform .6s; }
   .m .n { font-weight: 700; }
   .m img.e { height: 1.5em; vertical-align: -.4em; }
-  svg.pf { width: 1em; height: 1em; vertical-align: -.15em; margin-right: .35em; }
+  img.pf { width: 1.1em; height: 1.1em; vertical-align: -.2em; margin-right: .35em; }
   .bdg { font-size: .55em; font-weight: 800; border-radius: 4px; padding: .1em .35em; margin-right: .35em; color: #0E0F13; vertical-align: .2em; }
   .m.hl { box-shadow: 0 0 0 2px var(--accent, #3DD9C1) inset; }
   .m.out { opacity: 0; transform: translateX(-12px); }
@@ -53,8 +53,8 @@
   }
 
   const PF_ICON = {
-    twitch: '<svg class="pf" viewBox="0 0 16 16" role="img" aria-label="Twitch"><title>Twitch</title><rect width="16" height="16" rx="4" fill="#9146FF"/><text x="8" y="12" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="800" font-size="11" fill="#fff">T</text></svg>',
-    kick: '<svg class="pf" viewBox="0 0 16 16" role="img" aria-label="Kick"><title>Kick</title><rect width="16" height="16" rx="4" fill="#53FC18"/><text x="8" y="12" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="800" font-size="11" fill="#0B0B0B">K</text></svg>'
+    twitch: '<img class="pf" src="/overlay/img/twitch.png" alt="Twitch" title="Twitch">',
+    kick: '<img class="pf" src="/overlay/img/kick.png" alt="Kick" title="Kick">'
   };
   function render(m) {
     const color = cfg.useNameColors !== false && m.color ? m.color : '#7FB7FF';

@@ -4,7 +4,11 @@
 
 ### Added
 - "Created by CoreBri" under the Hearth Live name.
-- Twitch and Kick icons on every chat message and event when Kick is connected, in the app and the chat overlay.
+- Giveaways tab: pick a word, everyone who types it in Twitch or Kick chat is entered, then pick a random winner.
+- Giveaway options: subscribers only, announce in Twitch chat, and stop winners from winning twice.
+- Giveaway winner card shows what the winner says in chat after they win.
+- Past winners list.
+- Twitch and Kick logos on every chat message and event when Kick is connected, in the app and the chat overlay.
 
 ### Changed
 - The KICK text tag is replaced by the Kick icon.

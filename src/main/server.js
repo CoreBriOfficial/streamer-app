@@ -39,6 +39,8 @@ function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }
     const ov = p.match(/^\/overlay\/([a-z]+)\/?$/);
     if (ov && OVERLAYS[ov[1]]) return serveFile(res, path.join(overlayDir, OVERLAYS[ov[1]]));
     if (p === '/overlay/common.js') return serveFile(res, path.join(overlayDir, 'common.js'));
+    const img = p.match(/^\/overlay\/img\/(twitch|kick)\.png$/);
+    if (img) return serveFile(res, path.join(overlayDir, 'img', img[1] + '.png'));
 
     const cfg = p.match(/^\/config\/([a-z]+)$/);
     if (cfg) {

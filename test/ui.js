@@ -151,8 +151,8 @@ fs.mkdirSync(OUT, { recursive: true });
 
   // Kick chat and alerts
   check(await page.locator('#dashChat .chatline:has-text("hello from kick")').count() === 1, 'kick chat shows');
-  check(await page.locator('#dashChat .chatline:has-text("hello from kick") svg.pf[aria-label="Kick"]').count() === 1, 'kick icon');
-  check(await page.locator('#dashChat .chatline:has-text("new overlay looks so good") svg.pf[aria-label="Twitch"]').count() === 1, 'twitch icon');
+  check(await page.locator('#dashChat .chatline:has-text("hello from kick") img.pf[alt="Kick"]').count() === 1, 'kick icon');
+  check(await page.locator('#dashChat .chatline:has-text("new overlay looks so good") img.pf[alt="Twitch"]').count() === 1, 'twitch icon');
   check(await page.locator('#dashChat img.e[src*="files.kick.com"]').count() === 1, 'kick emote');
   check(await page.locator('#dashChat .chatline.event:has-text("KickGifter gifted 2 subs")').count() === 1, 'kick gift alert in feed');
   check((await page.evaluate(() => window.__sent)).filter(x => x.includes('Follow me everywhere')).length === 1, 'bot did not answer the Kick !socials on Twitch');
@@ -240,6 +240,28 @@ fs.mkdirSync(OUT, { recursive: true });
 
   await page.click('nav.side a[data-page="chatoverlay"]'); await page.waitForTimeout(300);
   await page.click('[data-act="testChat"]');
+  // Giveaways
+  await page.click('nav.side a[data-page="giveaways"]'); await page.waitForTimeout(200);
+  await page.fill('[data-bind="giveaway.keyword"]', '!hearth'); await page.press('[data-bind="giveaway.keyword"]', 'Tab'); await page.waitForTimeout(200);
+  await page.click('[data-act="gaOpen"]'); await page.waitForTimeout(200);
+  await page.evaluate(() => {
+    const mk = (login, text, platform = 'twitch', extra = {}) => App.onChat({ kind: 'chat', id: 'g' + login + platform, login, name: login, color: '#7FB7FF', badges: {}, text, pieces: [{ type: 'text', text }], platform, time: Date.now(), ...extra });
+    mk('nightowl', '!hearth'); mk('KickFan', 'gimme !hearth', 'kick'); mk('pixelpal', '!HEARTH'); mk('viewer_one', 'hi'); mk('cardfan', '!hearth lets go');
+    mk('nightowl', '!hearth'); mk('KickViewer', '!hearth', 'kick'); mk('streamfriend', '!hearth'); mk('TestStreamer', '!hearth', 'twitch', { isBroadcaster: true });
+  });
+  await page.waitForTimeout(200);
+  check(await page.locator('#gaList .ga-entry').count() === 6, 'six giveaway entries (one each, no streamer)');
+  check(await page.locator('#gaList img.pf[alt="Kick"]').count() === 2, 'kick entries show the kick logo');
+  await page.screenshot({ path: path.join(OUT, '24-giveaway-entries.png') });
+  await page.click('[data-act="gaPick"]'); await page.waitForTimeout(250);
+  await page.screenshot({ path: path.join(OUT, '25-giveaway-rolling.png') });
+  await page.waitForSelector('.ga-stage .ga-label:text("WINNER")', { timeout: 6000 });
+  const winner = await page.evaluate(() => App.pages.giveaways.shown);
+  await page.evaluate((w) => App.onChat({ kind: 'chat', id: 'after', login: w.login, name: w.name, color: '#C79BFF', badges: {}, text: 'NO WAY I won!! thank you', pieces: [{ type: 'text', text: 'NO WAY I won!! thank you' }], platform: w.platform, time: Date.now() + 5 }), winner);
+  await page.waitForTimeout(200);
+  check(await page.locator('#gaSaid .chatline').count() === 1, 'winner messages show under the winner');
+  await page.screenshot({ path: path.join(OUT, '26-giveaway-winner.png') });
+  await page.click('nav.side a[data-page="dashboard"]'); await page.waitForTimeout(200);
   await page.evaluate(() => App.openPackFor('TestStreamer', 'teststreamer', true));
   await page.waitForTimeout(900);
   await ovPages.alerts.screenshot({ path: path.join(OUT, '11-overlay-alerts.png') });

@@ -27,7 +27,7 @@ You never type your Twitch password into the app.
 1. Go to **Settings › Kick**.
 2. Type your Kick username and click **Connect**. No Kick login is needed.
 
-Kick chat shows in the same chat as Twitch, with a Twitch or Kick icon on each message so you can tell them apart. Kick subs, gifted subs and hosts play your normal alerts.
+Kick chat shows in the same chat as Twitch, with the Twitch or Kick logo on each message so you can tell them apart. Kick subs, gifted subs and hosts play your normal alerts.
 
 ---
 
@@ -52,6 +52,7 @@ Keep the app open while you stream. Alerts, commands and overlays all run throug
 | **Commands** | Custom chat commands, who can use them, cooldowns and timers. Built-in `!uptime`, `!commands` and `!cards`. The bot replies from your own account. |
 | **Chat overlay** | Style your on-stream chat: Bubbles, Clean or Minimal, plus font, size, colors, badges, fade-out and animation. Hide commands, bots and chosen users. |
 | **Channel points** | Create, edit, pause and delete rewards. Link a reward to an alert, a sound, a chat highlight or the Card Pack Opener. |
+| **Giveaways** | Pick a word for chat to type. Everyone who types it on Twitch or Kick is entered, one entry each. Click **Pick winner** for a random winner, and see what they say in chat after. |
 | **Widgets** | OBS links and a live preview for Alerts and Chat overlay. Set alert messages, sounds, length, volume and colors. |
 | **Discord** | Post automatically to Discord when you go live, with a ping, message, color and preview image. |
 | **Schedule** | Plan your week, make a schedule image, download it as a PNG or post it to Discord. |

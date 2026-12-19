@@ -1,5 +1,5 @@
 'use strict';
-/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit */
+/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit, GiveawayKit, PF_ICON */
 
 const chk = (bind, on, label) => `<label class="chk"><input type="checkbox" data-bind="${bind}" ${on ? 'checked' : ''}>${label}</label>`;
 const inp = (bind, val, label, extra = '') => `<label class="f">${label}<input class="i" data-bind="${bind}" value="${esc(val)}" ${extra}></label>`;
@@ -731,6 +731,120 @@ Object.assign(App.actions, {
     if (!d.webhook) return App.toast('Add your Discord webhook on the Discord page first.', true);
     const r = await api.discordPost({ webhook: d.webhook, payload: { content: App.S.schedule.postText || "Here's my schedule for the week!", allowed_mentions: { parse: [] } }, png: App.pages.schedule.png(), fileName: 'stream-schedule.png' });
     App.toast(r.ok ? 'Schedule posted to Discord.' : 'Discord said no: ' + ((r.data && r.data.message) || r.error || r.status), !r.ok);
+  }
+});
+
+// ====================== GIVEAWAYS ======================
+const gaIcon = (pf) => (PF_ICON[pf] || PF_ICON.twitch);
+App.pages.giveaways = {
+  shown: null, rolling: false,
+  g() { return App.S.giveaway; },
+  entriesHtml() {
+    const g = this.g(), list = g.entries || [];
+    if (!list.length) return `<div class="empty">${g.open ? `Waiting for chat to type <b>${esc(g.keyword)}</b>…` : 'No entries yet. Open entries to start.'}</div>`;
+    const won = new Set((g.winners || []).filter(w => w.round === g.round).map(w => w.key));
+    return list.slice().reverse().map(e => `<div class="item ga-entry${won.has(e.key) ? ' won' : ''}">${gaIcon(e.platform)}<span class="grow">${esc(e.name)}${won.has(e.key) ? ' <span class="tag gold-tag">WON</span>' : ''}</span>
+      <button class="icon-x" data-act="gaRemove" data-key="${esc(e.key)}" title="Remove ${esc(e.name)}" aria-label="Remove ${esc(e.name)}">✕</button></div>`).join('');
+  },
+  winnerHtml() {
+    const w = this.shown;
+    if (!w) return `<div class="ga-stage idle"><div class="muted">The winner shows here.</div></div>`;
+    const said = App.chat.filter(m => m.time >= w.time && (m.platform || 'twitch') === w.platform && String(m.login).toLowerCase() === String(w.login).toLowerCase());
+    return `<div class="ga-stage"><div class="ga-label">WINNER</div><div class="ga-name">${gaIcon(w.platform)}${esc(w.name)}</div>
+      <div class="muted">Picked at ${new Date(w.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${w.platform === 'kick' ? ' · on Kick' : ''}</div></div>
+      <h3 class="small" style="margin:14px 0 6px">What they've said since</h3>
+      <div class="chatbox ga-said" id="gaSaid">${said.length ? said.map(m => App.chatLine(m)).join('') : '<div class="muted small">Nothing yet. Great for checking they\'re still here.</div>'}</div>`;
+  },
+  pastHtml() {
+    const ws = (this.g().winners || []).slice(0, 10);
+    if (!ws.length) return '<div class="empty">No winners yet.</div>';
+    return ws.map(w => `<div class="item">${gaIcon(w.platform)}<div class="grow"><div class="small"><b>${esc(w.name)}</b></div><div class="muted">${esc(w.keyword || '')} · ${new Date(w.time).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div></div></div>`).join('');
+  },
+  render() {
+    const g = this.g(), n = (g.entries || []).length, left = GiveawayKit.pool(g).length;
+    const status = g.open ? `<span class="pill ok"><span class="dot" style="background:var(--accent)"></span>Open · chat types <b>${esc(g.keyword)}</b></span>` : '<span class="pill">Entries closed</span>';
+    return `<div class="head"><div><h1>Giveaways</h1><div class="sub">Pick a word. Everyone who types it in Twitch or Kick chat is entered. Then pick a random winner.</div></div>${status}</div>
+    <div class="row">
+      <div class="col grow1">
+        <section class="card"><h2>Setup</h2>
+          ${inp('giveaway.keyword', g.keyword, 'Word to enter', 'maxlength="40" placeholder="!enter" ' + (g.open ? 'disabled title="Close entries to change the word"' : ''))}
+          ${sel('giveaway.who', g.who, 'Who can enter', [['everyone', 'Everyone'], ['subs', 'Subscribers only']])}
+          ${chk('giveaway.announce', g.announce !== false, 'Announce in Twitch chat (open, close and winner)')}
+          ${chk('giveaway.removeWinners', g.removeWinners !== false, "Winners can't win again in the same giveaway")}
+          <div class="btns">${g.open ? '<button class="btn primary" data-act="gaClose">Close entries</button>' : `<button class="btn primary" data-act="gaOpen">${n ? 'Reopen entries' : 'Open entries'}</button>`}
+          <button class="btn danger" data-act="gaClear" ${n ? '' : 'disabled'}>Start over</button></div>
+          <div class="muted">One entry per person. You can't enter your own giveaway.</div></section>
+        <section class="card"><div class="card-head"><h2>Past winners</h2>${(g.winners || []).length ? '<a href="#" class="small" data-act="gaClearWinners">Clear</a>' : ''}</div><div class="list" id="gaPast">${this.pastHtml()}</div></section>
+      </div>
+      <section class="card grow1" aria-label="Entries"><div class="card-head"><h2>Entries <span class="muted" id="gaCount">${n}</span></h2></div>
+        <div class="list ga-list" id="gaList">${this.entriesHtml()}</div></section>
+      <section class="card grow1" aria-label="Winner"><div class="card-head"><h2>Winner</h2><span class="muted small" id="gaLeft">${left} in the running</span></div>
+        <button class="btn primary ga-pick" data-act="gaPick" ${left && !this.rolling ? '' : 'disabled'}>${this.shown ? 'Pick again' : 'Pick winner'}</button>
+        <div id="gaWinner">${this.winnerHtml()}</div></section>
+    </div>`;
+  },
+  refreshCounts() {
+    const g = this.g(), set = (id, v) => { const el = document.getElementById(id); if (el) el.innerHTML = v; };
+    set('gaCount', String((g.entries || []).length)); set('gaList', this.entriesHtml());
+    const left = GiveawayKit.pool(g).length; set('gaLeft', `${left} in the running`);
+    const b = document.querySelector('.ga-pick'); if (b) b.disabled = !left || this.rolling;
+  },
+  onEntry() { this.refreshCounts(); },
+  onChat(m) {
+    const w = this.shown;
+    if (!w || this.rolling || (m.platform || 'twitch') !== w.platform || String(m.login).toLowerCase() !== String(w.login).toLowerCase()) return;
+    const box = document.getElementById('gaSaid'); if (!box) return;
+    if (box.querySelector('.muted')) box.innerHTML = '';
+    appendChat('gaSaid', App.chatLine(m));
+  }
+};
+
+Object.assign(App.actions, {
+  async gaOpen() {
+    const g = App.S.giveaway, kw = String(g.keyword || '').trim();
+    if (!kw) return this.toast('Type the word people should enter with first.', true);
+    if (!(g.entries || []).length) { g.round = (g.round || 0) + 1; App.pages.giveaways.shown = null; }
+    g.keyword = kw; g.open = true; await this.save('giveaway', g);
+    if (g.announce !== false) this.sayAsBot(`Giveaway is open! Type ${kw} in chat to enter.${g.who === 'subs' ? ' (Subscribers only)' : ''}`);
+    this.rerender();
+  },
+  async gaClose() {
+    const g = App.S.giveaway; g.open = false; await this.save('giveaway', g);
+    if (g.announce !== false) this.sayAsBot(`Entries are closed! ${g.entries.length} ${g.entries.length === 1 ? 'person' : 'people'} entered. Good luck!`);
+    this.rerender();
+  },
+  async gaClear() {
+    const g = App.S.giveaway;
+    if (!confirm(`Start over? This removes all ${g.entries.length} entries and closes entries.`)) return;
+    g.entries = []; g.open = false; g.round = (g.round || 0) + 1; App.pages.giveaways.shown = null;
+    await this.save('giveaway', g); this.rerender();
+  },
+  async gaRemove(el) {
+    const g = App.S.giveaway; g.entries = g.entries.filter(e => e.key !== el.dataset.key);
+    await this.save('giveaway', g); App.pages.giveaways.refreshCounts();
+  },
+  async gaClearWinners() { const g = App.S.giveaway; g.winners = []; await this.save('giveaway', g); this.rerender(); },
+  async gaPick() {
+    const P = App.pages.giveaways, g = App.S.giveaway, pool = GiveawayKit.pool(g);
+    if (!pool.length || P.rolling) return;
+    const w = GiveawayKit.pick(g);
+    await this.save('giveaway', g);
+    P.rolling = true; P.refreshCounts();
+    const stage = document.getElementById('gaWinner');
+    const quick = matchMedia('(prefers-reduced-motion: reduce)').matches || pool.length < 2;
+    const finish = () => {
+      P.rolling = false; P.shown = w; this.rerender();
+      if (g.announce !== false) this.sayAsBot(`🎉 Congratulations @${w.name}, you won the giveaway!${w.platform === 'kick' ? ' (on Kick)' : ''}`);
+    };
+    if (quick || !stage) return finish();
+    let i = 0;
+    const spin = () => {
+      const e = pool[Math.floor(Math.random() * pool.length)];
+      stage.innerHTML = `<div class="ga-stage rolling"><div class="ga-label">PICKING…</div><div class="ga-name">${gaIcon(e.platform)}${esc(e.name)}</div></div>`;
+      i++;
+      if (i < 26) setTimeout(spin, 40 + i * 6); else setTimeout(finish, 250);
+    };
+    spin();
   }
 });
 

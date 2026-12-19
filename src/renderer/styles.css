@@ -97,7 +97,7 @@ input[type=color] { width: 30px; height: 30px; border: 0; padding: 0; background
 .chatline img.e { height: 22px; vertical-align: -6px; }
 .chatline.event { background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: 9px; padding: 7px 10px; color: var(--text2); }
 .chatline.self .n::after { content: " (you)"; color: var(--soft); font-weight: 400; font-size: 11px; }
-svg.pf { width: 15px; height: 15px; vertical-align: -3px; margin-right: 5px; flex-shrink: 0; }
+img.pf { width: 16px; height: 16px; vertical-align: -3px; margin-right: 5px; flex-shrink: 0; }
 .chatline .bdg { font-size: 9px; font-weight: 700; border-radius: 4px; padding: 1px 4px; margin-right: 4px; color: var(--bg); vertical-align: 1px; }
 .sendrow { display: flex; gap: 8px; }
 
@@ -139,3 +139,20 @@ canvas.sched { width: 100%; max-width: 460px; aspect-ratio: 1; border-radius: va
 .pro-head span:first-child { font-size: 11px; font-weight: 800; letter-spacing: .14em; color: var(--gold); }
 .pro-free { font-size: 10px; color: var(--gold); border: 1px solid var(--gold-line); border-radius: 999px; padding: 1px 7px; }
 .pro-nav a.on { box-shadow: inset 3px 0 0 var(--gold); }
+
+/* Giveaways */
+.ga-list { max-height: 520px; overflow-y: auto; }
+.ga-entry .grow { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.ga-entry img.pf { margin-right: 0; }
+.ga-entry.won { opacity: .6; }
+.icon-x { background: none; border: 0; color: var(--soft); cursor: pointer; font-size: 13px; padding: 4px 6px; border-radius: 6px; }
+.icon-x:hover { color: var(--red-text); background: var(--red-soft); }
+.gold-tag { color: #1a1203; background: var(--gold); }
+.ga-pick { width: 100%; padding: 14px; font-size: 16px; margin-bottom: 14px; }
+.ga-stage { border-radius: 14px; padding: 22px 16px; text-align: center; background: radial-gradient(120% 100% at 50% 100%, var(--accent-soft), var(--panel2)); border: 1px solid var(--accent-line); }
+.ga-stage.idle { background: var(--panel2); border: 1px dashed var(--border2); padding: 40px 16px; }
+.ga-stage.rolling .ga-name { opacity: .85; }
+.ga-label { font-size: 11px; font-weight: 800; letter-spacing: 2px; color: var(--accent-light); margin-bottom: 6px; }
+.ga-name { font-size: 28px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 4px; word-break: break-all; }
+.ga-name img.pf { width: 26px; height: 26px; margin: 0; }
+.ga-said { height: 180px; }

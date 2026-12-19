@@ -62,6 +62,7 @@ const DEFAULTS = {
   appearance: { theme: 'hearth', custom: null },
   migrations: {},
   settings: { overlayPort: 17800, onlyAlertWhenLive: false, masterVolume: 0.8 },
+  giveaway: { keyword: '!enter', who: 'everyone', announce: true, removeWinners: true, open: false, round: 1, entries: [], winners: [] },
   stats: { chatters: {} }
 };
 

@@ -11,6 +11,7 @@ const net = require('../src/main/net');
 const IRC = require('../src/renderer/irc');
 const { Bot, openPack, formatDuration } = require('../src/renderer/bot');
 const Kick = require('../src/renderer/kick');
+const GA = require('../src/renderer/giveaway');
 
 let passed = 0;
 const tests = [];
@@ -175,6 +176,34 @@ test('Kick messages, emotes and alerts are read correctly', () => {
   assert.deepStrictEqual([h.kind, h.amount], ['raid', 12]);
   assert.strictEqual(Kick.toEvent('App\\Events\\FollowersUpdated', { followersCount: 5 }), null, 'count-only follow updates are ignored');
   assert.strictEqual(Kick.toEvent('App\\Events\\FollowersUpdated', { followed: true, username: 'F' }).kind, 'follow');
+});
+
+test('giveaway entries, rules and winner picks', () => {
+  const g = { keyword: '!enter', who: 'everyone', open: true, round: 1, removeWinners: true, entries: [], winners: [] };
+  const m = (login, text, extra = {}) => ({ kind: 'chat', login, name: login, text, platform: 'twitch', ...extra });
+  assert(GA.handle(g, m('amy', '!enter')));
+  assert(GA.handle(g, m('bob', 'gl everyone !ENTER please')), 'word anywhere, any case');
+  assert(!GA.handle(g, m('amy', '!enter')), 'one entry each');
+  assert(GA.handle(g, m('amy', '!enter', { platform: 'kick' })), 'same name on Kick is a different person');
+  assert(!GA.handle(g, m('cat', '!entering')), 'whole word only');
+  assert(!GA.handle(g, m('dan', 'enter')), 'needs the exact word');
+  assert(!GA.handle(g, m('me', '!enter', { isBroadcaster: true })), 'streamer cannot enter');
+  assert(!GA.handle(g, m('bot', '!enter', { self: true })));
+  g.who = 'subs';
+  assert(!GA.handle(g, m('eve', '!enter')), 'subs only');
+  assert(GA.handle(g, m('fay', '!enter', { isSub: true })));
+  g.open = false;
+  assert(!GA.handle(g, m('gus', '!enter')), 'closed');
+  assert.strictEqual(g.entries.length, 4);
+  g.keyword = 'pizza'; g.open = true; g.who = 'everyone';
+  assert(GA.handle(g, m('hal', 'I want PIZZA!')), 'plain word with punctuation');
+  const seen = new Set();
+  for (let i = 0; i < 5; i++) { const w = GA.pick(g); assert(w && !seen.has(w.key), 'no repeat winners'); seen.add(w.key); }
+  assert.strictEqual(GA.pick(g), null, 'everyone has won');
+  g.removeWinners = false;
+  assert(GA.pick(g), 'repeat winners allowed when turned off');
+  g.round = 2; g.removeWinners = true;
+  assert.strictEqual(GA.pool(g).length, 5, 'new round, everyone back in');
 });
 
 (async () => {

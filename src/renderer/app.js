@@ -14,8 +14,8 @@ const THEMES = {
 };
 
 const PF_ICON = {
-  twitch: '<svg class="pf" viewBox="0 0 16 16" role="img" aria-label="Twitch"><title>Twitch</title><rect width="16" height="16" rx="4" fill="#9146FF"/><text x="8" y="12" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="800" font-size="11" fill="#fff">T</text></svg>',
-  kick: '<svg class="pf" viewBox="0 0 16 16" role="img" aria-label="Kick"><title>Kick</title><rect width="16" height="16" rx="4" fill="#53FC18"/><text x="8" y="12" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="800" font-size="11" fill="#0B0B0B">K</text></svg>'
+  twitch: '<img class="pf" src="img/twitch.png" alt="Twitch" title="Twitch">',
+  kick: '<img class="pf" src="img/kick.png" alt="Kick" title="Kick">'
 };
 function brandHtml(name) {
   const words = String(name || 'Hearth Live').split(' ');
@@ -202,7 +202,7 @@ const App = {
   // ---------- layout ----------
   PRO_NAV: [['pro-widgets', 'Widgets'], ['pro-chat', 'Chat overlay'], ['pro-appearance', 'Appearance']],
   isPro() { return !!(this.cfg && this.cfg.betaUnlocksPro) || !!(this.S && this.S.license && this.S.license.active); },
-  NAV: [['dashboard', 'Dashboard'], ['live', 'Live'], ['commands', 'Commands'], ['chatoverlay', 'Chat overlay'], ['points', 'Channel points'], ['widgets', 'Widgets'], ['discord', 'Discord'], ['schedule', 'Schedule'], ['settings', 'Settings']],
+  NAV: [['dashboard', 'Dashboard'], ['live', 'Live'], ['commands', 'Commands'], ['chatoverlay', 'Chat overlay'], ['points', 'Channel points'], ['giveaways', 'Giveaways'], ['widgets', 'Widgets'], ['discord', 'Discord'], ['schedule', 'Schedule'], ['settings', 'Settings']],
 
   renderShell(keepMain) {
     const u = this.tw.user || {};
@@ -303,6 +303,8 @@ const App = {
     if (m.bits) this.onEvent({ kind: 'bits', user: m.name, amount: m.bits, fromChat: true });
     if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
     this.call('onChat', m);
+    const entry = GiveawayKit.handle(this.S.giveaway, m);
+    if (entry) { this.save('giveaway', this.S.giveaway); this.call('onEntry', entry); }
     if (m.platform === 'kick') return; // replying on Kick isn't supported yet
     const reply = this.bot.handle(m);
     if (reply) this.sayAsBot(reply);
