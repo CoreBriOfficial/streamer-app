@@ -362,13 +362,23 @@ const App = {
     this.call('onEvent', ev);
   },
 
+  // Kick alerts use their own settings when "Use different alerts for Kick" is on, otherwise the Twitch ones.
+  alertSource(platform) {
+    const A = this.S.alerts, K = A.kick || {};
+    return platform === 'kick' && K.separate ? K : A;
+  },
   fireAlert(ev, force) {
-    const a = this.S.alerts[ev.kind];
+    const src = this.alertSource(ev.platform);
+    const a = src[ev.kind] || this.S.alerts[ev.kind];
     if (!a || (!a.enabled && !force)) return;
     if (!force && this.S.settings.onlyAlertWhenLive && !this.tw.stream.live) return;
+    const video = a.mediaType === 'video';
     api.emit('alerts', {
-      kind: ev.kind, text: fill(a.message, { user: ev.user, amount: ev.amount, months: ev.months, reward: ev.reward, input: ev.input }),
-      sub: ev.input || ev.message || '', duration: a.duration, sound: a.sound, volume: a.volume
+      kind: ev.kind, platform: ev.platform || 'twitch',
+      text: fill(a.message, { user: ev.user, amount: ev.amount, months: ev.months, reward: ev.reward, input: ev.input }),
+      sub: ev.input || ev.message || '', duration: a.duration, volume: a.volume,
+      sound: video ? '' : a.sound, image: video ? '' : (a.image || ''), video: video ? (a.video || '') : '',
+      style: src.style || this.S.alerts.style
     });
   },
 

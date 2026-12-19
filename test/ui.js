@@ -9,6 +9,8 @@ const { createOverlayServer } = require('../src/main/server');
 
 const OUT = process.env.SHOTS || path.join(__dirname, 'shots');
 fs.mkdirSync(OUT, { recursive: true });
+fs.copyFileSync(path.join(__dirname, 'fixtures', 'test_alert.webm'), path.join(OUT, 'test_alert.webm'));
+fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 'test_pic.png'));
 
 (async () => {
   const state = structuredClone(DEFAULTS);
@@ -79,7 +81,7 @@ fs.mkdirSync(OUT, { recursive: true });
       kickLookup: async (n) => ({ slug: n.toLowerCase(), name: n, chatroomId: 555, channelId: 777 }),
       kickNegotiate: async () => ({ steps: ['token 200', 'channels/555/chat/connection 200'], token: 'guest-jwt', ttl: 2700, connections: [{ provider: 'centrifugo', credentials: { url: 'wss://realtime.us-west-2.platform.kick.com/connection/websocket' } }] }),
       kickToken: async () => ({ token: 'guest-jwt-2', ttl: 2700 }),
-      pickMedia: async () => null, savePng: async () => true, exportData: async () => true, importData: async () => false
+      pickMedia: async (kind) => kind === 'video' ? { name: 'test_alert.webm' } : kind === 'image' ? { name: 'test_pic.png' } : null, savePng: async () => true, exportData: async () => true, importData: async () => false
     };
     // Fake Twitch sockets
     class FakeWS {
@@ -223,6 +225,34 @@ fs.mkdirSync(OUT, { recursive: true });
   await page.click('[data-act="wPreview"][data-k="chat"]'); await page.waitForTimeout(400);
   await page.click('[data-act="wPreviewTest"][data-t="chat"]'); await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(OUT, '18-widgets-preview-chat.png') });
+  // Alerts: video with sound, picture + sound, and separate Kick alerts
+  await page.click('[data-act="wPreview"][data-k="alerts"]'); await page.waitForTimeout(400);
+  await page.click('[data-act="alertMediaType"][data-p="alerts.follow"][data-t="video"]'); await page.waitForTimeout(150);
+  await page.click('[data-act="alertMedia"][data-p="alerts.follow"][data-what="video"]'); await page.waitForTimeout(150);
+  await page.click('[data-act="alertMedia"][data-p="alerts.sub"][data-what="image"]'); await page.waitForTimeout(150);
+  check(await page.evaluate(() => App.S.alerts.follow.mediaType === 'video' && App.S.alerts.follow.video === 'test_alert.webm' && App.S.alerts.sub.image === 'test_pic.png'), 'alert media saved');
+  await page.click('[data-act="alertTest"][data-k="follow"]');
+  await page.frameLocator('#ovpStage iframe').locator('.box video.media').waitFor({ timeout: 4000 });
+  await page.evaluate(() => document.getElementById('ovp').scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(1200);
+  check(await page.frameLocator('#ovpStage iframe').locator('.box video.media').evaluate(v => !v.paused || v.ended), 'video alert plays');
+  await page.screenshot({ path: path.join(OUT, '27-video-alert.png') });
+  await page.evaluate(() => { const el = document.querySelector('.alert-row'); el.scrollIntoView({ block: 'start' }); document.getElementById('main').scrollTop -= 90; });
+  await page.screenshot({ path: path.join(OUT, '28-alerts-editor.png') });
+  await page.click('[data-act="alertTab"][data-t="kick"]'); await page.waitForTimeout(150);
+  await page.check('[data-bind="alerts.kick.separate"]'); await page.waitForTimeout(300);
+  check(await page.locator('[data-act="alertTest"][data-platform="kick"]').count() === 5, 'kick alert editor');
+  await page.click('[data-act="alertMedia"][data-p="alerts.kick.sub"][data-what="image"]'); await page.waitForTimeout(150);
+  await page.waitForTimeout(6500);
+  await page.click('[data-act="alertTest"][data-k="sub"][data-platform="kick"]');
+  await page.frameLocator('#ovpStage iframe').locator('.box img.media').waitFor({ timeout: 6000 });
+  await page.waitForTimeout(700);
+  await page.evaluate(() => { const el = document.querySelector('.alert-row'); el.scrollIntoView({ block: 'start' }); document.getElementById('main').scrollTop -= 160; });
+  await page.screenshot({ path: path.join(OUT, '29-kick-alerts.png') });
+  await page.click('[data-act="linkPlat"][data-k="alerts"][data-v="kick"]'); await page.waitForTimeout(150);
+  check(await page.locator('[data-act="copy"][data-text$="/overlay/alerts?platform=kick"]').count() === 1, 'kick-only alerts link');
+  await page.evaluate(() => { document.getElementById('main').scrollTop = 0; });
+  await page.screenshot({ path: path.join(OUT, '30-obs-links.png') });
   await page.click('[data-act="wPreview"][data-k="alerts"]'); await page.waitForTimeout(300);
   await page.click('[data-act="alertTest"][data-k="raid"]');
   // Pro section

@@ -95,14 +95,15 @@ function registerIpc() {
   ipcMain.handle('kick:stop', () => kickBridge.stop());
 
   ipcMain.handle('media:pick', async (_e, kind) => {
-    const filters = kind === 'sound'
-      ? [{ name: 'Sounds', extensions: ['mp3', 'wav', 'ogg', 'm4a'] }]
-      : [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }];
+    const filters = kind === 'sound' ? [{ name: 'Sounds', extensions: ['mp3', 'wav', 'ogg', 'm4a'] }]
+      : kind === 'video' ? [{ name: 'Videos', extensions: ['mp4', 'webm'] }]
+      : [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }];
     const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters });
     if (r.canceled || !r.filePaths[0]) return null;
     const src = r.filePaths[0];
     const st = fs.statSync(src);
-    if (st.size > 15 * 1024 * 1024) return { error: 'That file is over 15 MB.' };
+    const limit = kind === 'video' ? 60 : 15;
+    if (st.size > limit * 1024 * 1024) return { error: `That file is over ${limit} MB.` };
     fs.mkdirSync(mediaDir(), { recursive: true });
     const safe = path.basename(src).replace(/[^\w.-]+/g, '_').slice(-60);
     const name = Date.now().toString(36) + '_' + safe;

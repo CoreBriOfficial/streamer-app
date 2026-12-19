@@ -84,6 +84,8 @@
       return;
     }
     if (d.type === 'highlight') return add(`<span class="n" style="color:#3DD9C1">${OV.esc(d.user)}</span>: ${OV.esc(d.text)}`, '', '', true);
+    const only = OV.params.get('platform');
+    if (d.type === 'msg' && only && (d.msg.platform || 'twitch') !== only) return;
     if (d.type === 'msg') add(render(d.msg), d.msg.id, d.msg.login, cfg.highlightRedeems !== false && (d.msg.rewardId || d.msg.highlighted));
   });
 

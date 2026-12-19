@@ -11,6 +11,8 @@
   .box .t { font-size: 46px; font-weight: 800; line-height: 1.15; }
   .box .t b { color: var(--accent); }
   .box .s { font-size: 24px; opacity: .75; margin-top: 10px; }
+  .box .media { display: block; max-width: 100%; max-height: 460px; margin: 0 auto 18px; border-radius: 14px; }
+  .box.has-media { padding-top: 22px; }
   .slide-in { animation: slideIn .55s cubic-bezier(.2,1.2,.4,1) both; } .slide-out { animation: slideOut .45s ease-in both; }
   .pop-in { animation: popIn .45s cubic-bezier(.3,1.6,.6,1) both; } .pop-out { animation: popOut .35s ease-in both; }
   .fade-in { animation: fadeIn .5s both; } .fade-out { animation: fadeOut .5s both; }
@@ -29,6 +31,7 @@
 (async function () {
   const stage = document.getElementById('stage');
   const muted = OV.params.get('mute') === '1';
+  const only = OV.params.get('platform'); // twitch, kick, or both when missing
   let cfg = {};
   const queue = [];
   let busy = false;
@@ -49,14 +52,29 @@
   async function show(a) {
     const vol = (a.volume ?? 0.7) * (cfg.masterVolume ?? 0.8);
     if (a.soundOnly) { if (!muted) OV.play(a.sound, vol); await OV.sleep(400); return; }
-    const anim = (cfg.style && cfg.style.animation) || 'slide';
+    const st = a.style || cfg.style || {};
+    const anim = st.animation || 'slide';
     const box = document.createElement('div');
-    box.className = 'box ' + anim + '-in';
+    box.className = 'box ' + anim + '-in' + (a.video || a.image ? ' has-media' : '');
+    if (st.accent) box.style.setProperty('--accent', st.accent);
+    if (st.bg) box.style.setProperty('--bg', st.bg);
+    if (st.text) box.style.setProperty('--text', st.text);
     const words = OV.esc(a.text).split(' ');
-    box.innerHTML = `<div class="t"><b>${words.shift() || ''}</b> ${words.join(' ')}</div>${a.sub ? `<div class="s">${OV.esc(a.sub)}</div>` : ''}`;
+    const src = (f) => '/media/' + encodeURIComponent(f);
+    const media = a.video ? `<video class="media" src="${src(a.video)}" playsinline preload="auto"></video>` : a.image ? `<img class="media" src="${src(a.image)}" alt="">` : '';
+    box.innerHTML = `${media}<div class="t"><b>${words.shift() || ''}</b> ${words.join(' ')}</div>${a.sub ? `<div class="s">${OV.esc(a.sub)}</div>` : ''}`;
     stage.appendChild(box);
-    if (!muted) OV.play(a.sound, vol);
-    await OV.sleep(Math.max(2, Number(a.duration) || 5) * 1000);
+    let ms = Math.max(2, Number(a.duration) || 5) * 1000;
+    const v = box.querySelector('video');
+    if (v) {
+      // The video brings its own sound. The alert lasts as long as the video (up to a minute), or the seconds you set if that's longer.
+      v.volume = Math.max(0, Math.min(1, vol)); v.muted = muted;
+      await Promise.race([new Promise(r => v.addEventListener('loadedmetadata', r, { once: true })), OV.sleep(2500)]);
+      if (isFinite(v.duration) && v.duration > 0) ms = Math.max(ms, Math.min(v.duration, 60) * 1000);
+      v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+    } else if (!muted) OV.play(a.sound, vol);
+    await OV.sleep(ms);
+    if (v) v.pause();
     box.className = 'box ' + anim + '-out';
     await OV.sleep(550);
     box.remove();
@@ -73,6 +91,7 @@
   await loadConfig();
   OV.listen('alerts', (d) => {
     if (d.type === 'config') return loadConfig();
+    if (only && (d.platform || 'twitch') !== only) return;
     queue.push(d); run();
   });
 })();

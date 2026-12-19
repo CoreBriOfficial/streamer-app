@@ -179,6 +179,22 @@ test('Kick messages, emotes and alerts are read correctly', () => {
   assert.strictEqual(Kick.toEvent('App\\Events\\FollowersUpdated', { followed: true, username: 'F' }).kind, 'follow');
 });
 
+test('overlay server sends videos in parts', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-vid-'));
+  fs.writeFileSync(path.join(dir, 'clip.webm'), Buffer.alloc(1000, 7));
+  const srv = createOverlayServer({ overlayDir: path.join(__dirname, '..', 'src', 'overlays'), mediaDir: dir, getConfig: () => ({}) });
+  const port = await srv.listen(0).then(() => srv.server.address().port);
+  const part = await new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port, path: '/media/clip.webm', headers: { Range: 'bytes=100-199' } }, (res) => {
+    let n = 0; res.on('data', d => (n += d.length)); res.on('end', () => resolve({ status: res.statusCode, range: res.headers['content-range'], type: res.headers['content-type'], n }));
+  }).on('error', reject));
+  assert.deepStrictEqual(part, { status: 206, range: 'bytes 100-199/1000', type: 'video/webm', n: 100 });
+  const whole = await get(port, '/media/clip.webm');
+  assert.strictEqual(whole.status, 200);
+  const logo = await get(port, '/overlay/img/kick.png');
+  assert.strictEqual(logo.status, 200);
+  await srv.close();
+});
+
 test('7TV, BTTV and FFZ emotes load and replace words', async () => {
   const answers = {
     'https://7tv.io/v3/users/twitch/123': { emote_set: { emotes: [{ id: 'a1', name: 'catJAM', data: { host: { url: '//cdn.7tv.app/emote/a1', files: [{ name: '1x.webp' }, { name: '2x.webp' }] } } }, { id: 'a2', name: 'Shared', data: { host: { url: '//cdn.7tv.app/emote/a2', files: [{ name: '1x.avif' }] } } }] } },

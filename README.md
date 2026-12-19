@@ -37,7 +37,9 @@ Kick chat shows in the same chat as Twitch, with the Twitch or Kick logo on each
 2. Click **Copy OBS link** next to the overlay you want.
 3. In OBS, click **Sources › + › Browser**.
 4. Paste the link into **URL** and set **Width 1920** and **Height 1080**.
-5. To hear alert sounds on stream, tick **Control audio via OBS** and make sure the source isn't muted.
+5. To hear alert sounds and videos on stream, tick **Control audio via OBS** and make sure the source isn't muted.
+
+Want Twitch and Kick in separate OBS sources? Next to Alerts or Chat overlay, pick **Twitch** or **Kick** before you copy the link. That link only shows that platform.
 
 Keep the app open while you stream. Alerts, commands and overlays all run through it.
 
@@ -50,10 +52,10 @@ Keep the app open while you stream. Alerts, commands and overlays all run throug
 | **Dashboard** | Chat, recent events, channel points summary, OBS links, Discord status and your week at a glance. |
 | **Live** | Edit your title, category and tags. See viewers, uptime, followers, subs and bits. Make clips and markers, switch chat modes, replay alerts and handle the redemption queue. |
 | **Commands** | Custom chat commands, who can use them, cooldowns and timers. Built-in `!uptime`, `!commands` and `!cards`. The bot replies from your own account. |
-| **Chat overlay** | Style your on-stream chat: Bubbles, Clean or Minimal, plus font, size, colors, badges, fade-out and animation. Hide commands, bots and chosen users. |
+| **Chat overlay** | Style your on-stream chat: Bubbles, Clean or Minimal, plus font, size, colors, badges, fade-out and animation. Hide commands, bots and chosen users. Shows 7TV, BetterTTV and FrankerFaceZ emotes. |
 | **Channel points** | Create, edit, pause and delete rewards. Link a reward to an alert, a sound, a chat highlight or the Card Pack Opener. |
 | **Giveaways** | Pick a word for chat to type. Everyone who types it on Twitch or Kick is entered, one entry each. Click **Pick winner** for a random winner, and see what they say in chat after. |
-| **Widgets** | OBS links and a live preview for Alerts and Chat overlay. Set alert messages, sounds, length, volume and colors. |
+| **Widgets** | OBS links and a live preview for Alerts and Chat overlay. Set each alert's message, length, volume and colors, with a picture + sound or a video with its own sound. Kick can use your Twitch alerts or its own. |
 | **Discord** | Post automatically to Discord when you go live, with a ping, message, color and preview image. |
 | **Schedule** | Plan your week, make a schedule image, download it as a PNG or post it to Discord. |
 | **Settings** | Account, Kick connection, overlay port, volume, update check, and backup or restore your settings. |

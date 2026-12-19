@@ -9,9 +9,17 @@
 - Giveaway winner card shows what the winner says in chat after they win.
 - Past winners list.
 - Twitch and Kick logos on every chat message and event when Kick is connected, in the app and the chat overlay.
+- 7TV, BetterTTV and FrankerFaceZ emotes in the app chat and the chat overlay, with your channel's and the global emotes.
+- Turn each emote service on or off, and reload emotes, on the Chat overlay page.
+- Video alerts: each alert can be a picture + sound, or a video (MP4 or WEBM) that plays with its own sound.
+- Pictures for alerts (PNG, JPG, WEBP or animated GIF).
+- Separate Kick alerts: give Kick follows, subs, gifts and hosts their own messages, media, sounds and colors.
+- Twitch-only and Kick-only OBS links for Alerts and Chat overlay, so each platform can have its own OBS source.
 
 ### Changed
-- The KICK text tag is replaced by the Kick icon.
+- The KICK text tag is replaced by the Kick logo.
+- Alerts editor split into Twitch alerts and Kick alerts tabs.
+- Alerts with a video last as long as the video (up to 1 minute).
 
 ## 0.1.0-beta.7
 

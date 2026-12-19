@@ -493,35 +493,61 @@ const proLocked = (what) => `<section class="card gold"><h2 class="warn">${what}
 
 // ====================== WIDGETS (free) ======================
 App.pages.widgets = {
-  preview: 'alerts', previewSound: false,
+  preview: 'alerts', previewSound: false, alertTab: 'twitch', linkPlat: { alerts: 'both', chat: 'both' },
+  linkFor(k) { const u = App.overlayUrl(k), p = this.linkPlat[k]; return u && p !== 'both' ? `${u}?platform=${p}` : u; },
   render() {
     const A = App.S.alerts, v = App.overlay.viewers || {};
+    const platChips = (k) => `<div class="chips tight" role="group" aria-label="Which platform">${[['both', 'Both'], ['twitch', PF_ICON.twitch + 'Twitch'], ['kick', PF_ICON.kick + 'Kick']].map(([pv, l]) => `<button class="chip sm ${this.linkPlat[k] === pv ? 'on' : ''}" data-act="linkPlat" data-k="${k}" data-v="${pv}">${l}</button>`).join('')}</div>`;
+    const K = A.kick || {};
+    const tabs = `<div class="chips">${[['twitch', PF_ICON.twitch + 'Twitch alerts'], ['kick', PF_ICON.kick + 'Kick alerts']].map(([t, l]) => `<button class="chip ${this.alertTab === t ? 'on' : ''}" data-act="alertTab" data-t="${t}">${l}</button>`).join('')}</div>`;
+    let editor;
+    if (this.alertTab === 'kick') {
+      editor = `${chk('alerts.kick.separate', !!K.separate, '<b>Use different alerts for Kick</b>')}
+        ${K.separate ? alertRows('alerts.kick', K, KICK_ALERT_TYPES, 'kick') + lookRow('alerts.kick.style', K.style || {})
+          : '<div class="empty">Kick follows, subs, gifts and hosts use your Twitch alerts. Turn this on to give Kick its own messages, pictures, videos, sounds and colors.</div>'}`;
+    } else editor = alertRows('alerts', A, ALERT_TYPES, 'twitch') + lookRow('alerts.style', A.style);
     return `<div class="head"><div><h1>Widgets</h1><div class="sub">Each widget has its own OBS link. Add it in OBS as a Browser Source sized 1920 × 1080.</div></div>
       <button class="btn" data-act="refreshViewers">Check OBS connections</button></div>
     <section class="card"><h2>Your OBS links</h2>
-      ${[['alerts', 'Alerts', 'Follows, subs, raids, bits and redeems'], ['chat', 'Chat overlay', 'Style it on the Chat overlay page']].map(([k, l, d]) => `<div class="item"><div class="grow"><b>${l}</b><div class="muted">${d} · ${v[k] ? `<span class="ok">open in ${v[k]} OBS source${v[k] > 1 ? 's' : ''}</span>` : 'not open in OBS yet'}</div></div><code class="small muted">${esc(App.overlayUrl(k))}</code>${copyBtn(App.overlayUrl(k))}</div>`).join('')}
-      <div class="muted">Looking for the Card Pack Opener? It's under <a href="#" data-page="pro-widgets">Pro › Widgets</a>.</div></section>
+      ${[['alerts', 'Alerts', 'Follows, subs, raids, bits and redeems'], ['chat', 'Chat overlay', 'Style it on the Chat overlay page']].map(([k, l, d]) => `<div class="item" style="flex-wrap:wrap"><div class="grow"><b>${l}</b><div class="muted">${d} · ${v[k] ? `<span class="ok">open in ${v[k]} OBS source${v[k] > 1 ? 's' : ''}</span>` : 'not open in OBS yet'}</div></div>${platChips(k)}<code class="small muted">${esc(this.linkFor(k))}</code>${copyBtn(this.linkFor(k))}</div>`).join('')}
+      <div class="muted">Pick <b>Twitch</b> or <b>Kick</b> to get a link that only shows that platform, so you can put them in separate OBS sources. Looking for the Card Pack Opener? It's under <a href="#" data-page="pro-widgets">Pro › Widgets</a>.</div></section>
     ${Preview.html(this, ['alerts', 'chat'])}
     <section class="card"><div class="card-head"><h2>Alerts</h2><div class="muted">Use {user}, {amount}, {months}, {reward}</div></div>
-        ${ALERT_TYPES.map(([k, l]) => { const a = A[k]; return `<div class="item" style="flex-wrap:wrap">
-          <label class="chk" style="width:150px"><input type="checkbox" data-bind="alerts.${k}.enabled" ${a.enabled ? 'checked' : ''}><b>${l}</b></label>
-          <input class="i" style="flex:1 1 220px" data-bind="alerts.${k}.message" value="${esc(a.message)}" aria-label="${l} message">
-          <label class="f" style="width:70px">Seconds<input class="i" type="number" min="2" max="30" data-bind="alerts.${k}.duration" value="${a.duration}"></label>
-          <div class="btns"><button class="btn sm fill" data-act="alertSound" data-k="${k}">${a.sound ? '♪ ' + esc(a.sound.replace(/^\w+_/, '').slice(0, 14)) : 'Add sound'}</button>
-          ${a.sound ? `<button class="btn sm" data-act="alertSoundClear" data-k="${k}" aria-label="Remove sound">✕</button>` : ''}
-          <input type="range" min="0" max="1" step="0.05" style="width:80px" data-bind="alerts.${k}.volume" value="${a.volume}" aria-label="${l} volume">
-          <button class="btn sm" data-act="alertTest" data-k="${k}">Test</button></div></div>`; }).join('')}
-        <h2>Look</h2><div class="g4"><label class="f">Accent<input type="color" data-bind="alerts.style.accent" value="${esc(A.style.accent)}"></label><label class="f">Box<input type="color" data-bind="alerts.style.bg" value="${esc(A.style.bg)}"></label><label class="f">Text<input type="color" data-bind="alerts.style.text" value="${esc(A.style.text)}"></label>${sel('alerts.style.animation', A.style.animation, 'Animation', [['slide', 'Slide up'], ['pop', 'Pop'], ['fade', 'Fade']])}</div>
-    </section>`;
+      ${tabs}${editor}</section>`;
   },
   mount(main) { api.overlayInfo().then(i => { App.overlay = i; }); Preview.mount(this, main); },
   unmount() { Preview.unmount(this); },
   onResize() { Preview.fit(); },
   onBind(key, v, type) {
     if (key.startsWith('alerts.')) api.emit('alerts', { type: 'config' });
-    if (type === 'change' && /enabled|sound/.test(key)) App.rerender();
+    if (type === 'change' && /enabled|separate/.test(key)) App.rerender();
   }
 };
+
+const KICK_ALERT_TYPES = [['follow', 'Follow'], ['sub', 'New sub'], ['resub', 'Resub'], ['gift', 'Gift subs'], ['raid', 'Host']];
+const fileLabel = (f, n = 16) => esc(String(f).replace(/^\w+_/, '').slice(0, n));
+function alertRows(prefix, A, types, platform) {
+  return types.map(([k, l]) => {
+    const a = A[k] || {}, p = `${prefix}.${k}`, video = a.mediaType === 'video';
+    const file = (what, icon, add) => a[what]
+      ? `<span class="file-pill">${icon} ${fileLabel(a[what])}<button data-act="alertMediaClear" data-p="${p}" data-what="${what}" aria-label="Remove">✕</button></span>`
+      : `<button class="btn sm" data-act="alertMedia" data-p="${p}" data-what="${what}">+ ${add}</button>`;
+    return `<div class="alert-row">
+      <div class="ar-top"><label class="chk" style="width:150px"><input type="checkbox" data-bind="${p}.enabled" ${a.enabled ? 'checked' : ''}><b>${l}</b></label>
+        <input class="i" style="flex:1 1 220px" data-bind="${p}.message" value="${esc(a.message)}" aria-label="${l} message">
+        <label class="f" style="width:70px">Seconds<input class="i" type="number" min="2" max="60" data-bind="${p}.duration" value="${a.duration}"></label>
+        <button class="btn sm" data-act="alertTest" data-k="${k}" data-platform="${platform}">Test</button></div>
+      <div class="ar-media"><div class="seg" role="group" aria-label="${l} media">
+          <button class="${video ? '' : 'on'}" data-act="alertMediaType" data-p="${p}" data-t="image">Picture + sound</button>
+          <button class="${video ? 'on' : ''}" data-act="alertMediaType" data-p="${p}" data-t="video">Video with sound</button></div>
+        ${video ? file('video', '▶', 'Add video') : file('image', '🖼', 'Add picture') + file('sound', '♪', 'Add sound')}
+        <label class="vol" title="Volume">🔊<input type="range" min="0" max="1" step="0.05" data-bind="${p}.volume" value="${a.volume}" aria-label="${l} volume"></label></div>
+    </div>`;
+  }).join('') + `<div class="muted" style="margin-top:8px">Pictures can be PNG, JPG, WEBP or animated GIF. Videos can be MP4 or WEBM (WEBM can have a see-through background) and play with their own sound.</div>`;
+}
+function lookRow(prefix, st) {
+  return `<h2>Look</h2><div class="g4"><label class="f">Accent<input type="color" data-bind="${prefix}.accent" value="${esc(st.accent || '#3DD9C1')}"></label><label class="f">Box<input type="color" data-bind="${prefix}.bg" value="${esc(st.bg || '#12141A')}"></label><label class="f">Text<input type="color" data-bind="${prefix}.text" value="${esc(st.text || '#ECEDEF')}"></label>${sel(prefix + '.animation', st.animation || 'slide', 'Animation', [['slide', 'Slide up'], ['pop', 'Pop'], ['fade', 'Fade']])}</div>`;
+}
 
 // ====================== PRO › WIDGETS ======================
 App.pages['pro-widgets'] = {
@@ -626,11 +652,20 @@ Object.assign(App.actions, {
     if (t === 'chat') return App.actions.testChat.call(App);
     App.fireAlert({ kind: t, user: App.tw.user.name, amount: t === 'raid' ? 25 : t === 'bits' ? 100 : 5, months: 6, reward: 'Hydrate!', input: '' }, true);
   },
+  async alertMedia(el) {
+    const what = el.dataset.what, r = await api.pickMedia(what === 'image' ? 'image' : what);
+    if (!r) return; if (r.error) return App.toast(r.error, true);
+    await App.save(`${el.dataset.p}.${what}`, r.name); api.emit('alerts', { type: 'config' }); App.rerender();
+  },
+  async alertMediaClear(el) { await App.save(`${el.dataset.p}.${el.dataset.what}`, ''); App.rerender(); },
+  async alertMediaType(el) { await App.save(`${el.dataset.p}.mediaType`, el.dataset.t); App.rerender(); },
+  alertTab(el) { App.pages.widgets.alertTab = el.dataset.t; App.rerender(); },
+  linkPlat(el) { App.pages.widgets.linkPlat[el.dataset.k] = el.dataset.v; App.rerender(); },
   async alertSound(el) { const r = await api.pickMedia('sound'); if (!r) return; if (r.error) return App.toast(r.error, true); await App.save(`alerts.${el.dataset.k}.sound`, r.name); App.rerender(); },
   async alertSoundClear(el) { await App.save(`alerts.${el.dataset.k}.sound`, ''); App.rerender(); },
   alertTest(el) {
     const u = App.tw.user.name;
-    App.fireAlert({ kind: el.dataset.k, user: u, amount: el.dataset.k === 'raid' ? 25 : el.dataset.k === 'bits' ? 100 : 5, months: 6, reward: 'Hydrate!', input: '' }, true);
+    App.fireAlert({ kind: el.dataset.k, platform: el.dataset.platform || 'twitch', user: u, amount: el.dataset.k === 'raid' ? 25 : el.dataset.k === 'bits' ? 100 : 5, months: 6, reward: 'Hydrate!', input: '' }, true);
   },
   async cardAdd() { await App.save('packs.cards', [...App.S.packs.cards, { id: uid(), name: 'New card', rarity: 'common', image: '' }]); App.rerender(); },
   async cardDel(el) { await App.save('packs.cards', App.S.packs.cards.filter((_, i) => i !== Number(el.dataset.i))); App.rerender(); },

@@ -156,3 +156,18 @@ canvas.sched { width: 100%; max-width: 460px; aspect-ratio: 1; border-radius: va
 .ga-name { font-size: 28px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 4px; word-break: break-all; }
 .ga-name img.pf { width: 26px; height: 26px; margin: 0; }
 .ga-said { height: 180px; }
+
+/* Alerts editor */
+.alert-row { background: var(--panel2); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 8px; }
+.ar-top, .ar-media { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ar-media { padding-left: 2px; }
+.seg { display: inline-flex; background: var(--field); border: 1px solid var(--border2); border-radius: 9px; padding: 2px; }
+.seg button { background: none; border: 0; color: var(--soft); font: inherit; font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 7px; cursor: pointer; }
+.seg button.on { background: var(--accent); color: var(--accent-text); }
+.file-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; background: var(--accent-soft); border: 1px solid var(--accent-line); color: var(--accent-light); border-radius: 8px; padding: 4px 4px 4px 9px; }
+.file-pill button { background: none; border: 0; color: inherit; cursor: pointer; padding: 0 5px; opacity: .8; }
+.vol { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 13px; }
+.vol input { width: 90px; }
+.chip img.pf { width: 14px; height: 14px; vertical-align: -2px; margin-right: 5px; }
+.chips.tight { gap: 4px; margin: 0; }
+.chip.sm { padding: 4px 9px; font-size: 12px; }

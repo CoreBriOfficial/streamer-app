@@ -22,14 +22,24 @@ const DEFAULTS = {
     fadeAfter: 30, animation: 'slide', hideCommands: true, hideBots: true, hiddenUsers: 'nightbot, streamelements, moobot, botrix, kickbot', markKick: true, customCss: ''
   },
   alerts: {
-    follow: { enabled: true, message: '{user} just followed!', duration: 5, sound: '', volume: 0.7 },
-    sub: { enabled: true, message: '{user} subscribed!', duration: 6, sound: '', volume: 0.7 },
-    resub: { enabled: true, message: '{user} resubscribed for {months} months!', duration: 6, sound: '', volume: 0.7 },
-    gift: { enabled: true, message: '{user} gifted {amount} subs!', duration: 6, sound: '', volume: 0.7 },
-    raid: { enabled: true, message: '{user} is raiding with {amount} viewers!', duration: 8, sound: '', volume: 0.8 },
-    bits: { enabled: true, message: '{user} cheered {amount} bits!', duration: 5, sound: '', volume: 0.7 },
-    redeem: { enabled: true, message: '{user} redeemed {reward}', duration: 5, sound: '', volume: 0.7 },
-    style: { accent: '#3DD9C1', bg: '#12141A', text: '#ECEDEF', animation: 'slide' }
+    follow: { enabled: true, message: '{user} just followed!', duration: 5, sound: '', volume: 0.7, mediaType: 'image', image: '', video: '' },
+    sub: { enabled: true, message: '{user} subscribed!', duration: 6, sound: '', volume: 0.7, mediaType: 'image', image: '', video: '' },
+    resub: { enabled: true, message: '{user} resubscribed for {months} months!', duration: 6, sound: '', volume: 0.7, mediaType: 'image', image: '', video: '' },
+    gift: { enabled: true, message: '{user} gifted {amount} subs!', duration: 6, sound: '', volume: 0.7, mediaType: 'image', image: '', video: '' },
+    raid: { enabled: true, message: '{user} is raiding with {amount} viewers!', duration: 8, sound: '', volume: 0.8, mediaType: 'image', image: '', video: '' },
+    bits: { enabled: true, message: '{user} cheered {amount} bits!', duration: 5, sound: '', volume: 0.7, mediaType: 'image', image: '', video: '' },
+    redeem: { enabled: true, message: '{user} redeemed {reward}', duration: 5, sound: '', volume: 0.7, mediaType: 'image', image: '', video: '' },
+    style: { accent: '#3DD9C1', bg: '#12141A', text: '#ECEDEF', animation: 'slide' },
+    // Kick uses the Twitch alerts unless "separate" is turned on.
+    kick: {
+      separate: false,
+      follow: { enabled: true, message: '{user} just followed on Kick!', duration: 5, sound: '', volume: 0.7, mediaType: 'image', image: '', video: '' },
+      sub: { enabled: true, message: '{user} subscribed on Kick!', duration: 6, sound: '', volume: 0.7, mediaType: 'image', image: '', video: '' },
+      resub: { enabled: true, message: '{user} resubscribed for {months} months!', duration: 6, sound: '', volume: 0.7, mediaType: 'image', image: '', video: '' },
+      gift: { enabled: true, message: '{user} gifted {amount} subs on Kick!', duration: 6, sound: '', volume: 0.7, mediaType: 'image', image: '', video: '' },
+      raid: { enabled: true, message: '{user} is hosting with {amount} viewers!', duration: 8, sound: '', volume: 0.8, mediaType: 'image', image: '', video: '' },
+      style: { accent: '#53FC18', bg: '#0B0E0A', text: '#ECEDEF', animation: 'slide' }
+    }
   },
   rewardLinks: {},
   packs: {

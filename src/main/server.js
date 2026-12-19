@@ -8,7 +8,8 @@ const path = require('path');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
-  '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4'
+  '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4',
+  '.mp4': 'video/mp4', '.webm': 'video/webm'
 };
 const OVERLAYS = { chat: 'chat.html', alerts: 'alerts.html', packs: 'packs.html' };
 
@@ -21,10 +22,19 @@ function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }
     res.end(body);
   }
 
-  function serveFile(res, file) {
+  function serveFile(res, file, req) {
     fs.readFile(file, (err, buf) => {
       if (err) return send(res, 404, 'text/plain', 'Not found');
-      send(res, 200, TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', buf);
+      const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      // Videos and sounds ask for byte ranges so they can start playing right away.
+      const m = req && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (m && (m[1] || m[2])) {
+        let start = m[1] ? Number(m[1]) : Math.max(0, buf.length - Number(m[2]));
+        let end = m[1] && m[2] ? Math.min(Number(m[2]), buf.length - 1) : buf.length - 1;
+        if (start >= buf.length || start > end) return send(res, 416, 'text/plain', 'Bad range', { 'Content-Range': `bytes */${buf.length}` });
+        return send(res, 206, type, buf.subarray(start, end + 1), { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${buf.length}` });
+      }
+      send(res, 200, type, buf, { 'Accept-Ranges': 'bytes' });
     });
   }
 
@@ -53,7 +63,7 @@ function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }
     if (media) {
       const name = path.basename(decodeURIComponent(media[1]));
       if (!/^[\w.-]+$/.test(name)) return send(res, 400, 'text/plain', 'Bad name');
-      return serveFile(res, path.join(mediaDir, name));
+      return serveFile(res, path.join(mediaDir, name), req);
     }
 
     const ev = p.match(/^\/events\/([a-z]+)$/);
