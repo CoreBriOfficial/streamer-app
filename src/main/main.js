@@ -84,6 +84,12 @@ function registerIpc() {
   ipcMain.handle('shell:open', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return true; });
   ipcMain.handle('update:check', () => net.checkForUpdate(config.updateRepo, app.getVersion()));
   ipcMain.handle('kick:lookup', (_e, slug) => kickLookup(slug));
+  ipcMain.handle('kick:open', (_e, slug, url) => kickBridge.open(slug, url));
+  ipcMain.handle('kick:negotiate', (_e, slug, room, chan) => kickBridge.negotiate(slug, room, chan));
+  ipcMain.handle('kick:token', () => kickBridge.token());
+  ipcMain.handle('kick:send', (_e, id, data) => kickBridge.send(id, data));
+  ipcMain.handle('kick:close', (_e, id) => kickBridge.close(id));
+  ipcMain.handle('kick:stop', () => kickBridge.stop());
 
   ipcMain.handle('media:pick', async (_e, kind) => {
     const filters = kind === 'sound'
@@ -149,6 +155,117 @@ async function kickLookup(slug) {
     return { error: 'Kick did not answer in time. Try again, or enter the chatroom ID by hand under Advanced.' };
   } finally { if (!w.isDestroyed()) w.destroy(); }
 }
+
+// Kick's chat server only accepts connections that come from kick.com.
+// So the connection lives inside a hidden kick.com window, and messages are passed to the app.
+const KICK_BRIDGE_JS = `(() => {
+  if (window.__kb) return true;
+  window.__kb = true; window.__kq = []; const S = {};
+  const push = (o) => { window.__kq.push(o); if (window.__kq.length > 2000) window.__kq.splice(0, 500); };
+  window.__kopen = (id, url) => {
+    const ws = new WebSocket(url); S[id] = ws;
+    ws.onopen = () => push({ t: 'open', id });
+    ws.onmessage = (e) => push({ t: 'msg', id, d: String(e.data) });
+    ws.onclose = (e) => { delete S[id]; push({ t: 'close', id, code: e.code, reason: e.reason }); };
+  };
+  window.__ksend = (id, s) => { const ws = S[id]; if (ws && ws.readyState === 1) ws.send(s); };
+  window.__kclose = (id) => { const ws = S[id]; if (ws) ws.close(); };
+  // Ask Kick for a guest token and a chat connection, like kick.com's own page does.
+  const cid = () => window.__kcid || (window.__kcid = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()));
+  const post = async (url, body) => {
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) });
+      let j = null; try { j = await r.json(); } catch {}
+      return { status: r.status, ok: r.ok, j };
+    } catch (e) { return { status: 0, ok: false, j: null, err: String(e && e.message || e) }; }
+  };
+  window.__ktoken = async () => {
+    const t = await post('https://web.kick.com/api/v1/realtime/auth/connection', { client_id: cid() });
+    const d = t.j && (t.j.data || t.j) || {};
+    return { token: d.token || d.jwt || '', ttl: d.ttl || d.expires_in || 0, status: t.status, err: t.err || '' };
+  };
+  window.__kneg = async (room, chan) => {
+    const out = { steps: [] };
+    const t = await window.__ktoken();
+    out.steps.push('token ' + (t.status || t.err));
+    out.token = t.token; out.ttl = t.ttl;
+    const body = { client: { id: cid(), type: 'web' }, accepted_providers: [{ provider: 'centrifugo' }, { provider: 'pusher' }] };
+    const paths = ['channels/' + room + '/chat/connection'];
+    if (chan) paths.push('channels/' + chan + '/chat/connection');
+    paths.push('connection');
+    for (const p of paths) {
+      const r = await post('https://web.kick.com/api/v1/realtime/' + p, body);
+      out.steps.push(p + ' ' + (r.status || r.err));
+      const conns = r.j && r.j.data && r.j.data.connections;
+      if (Array.isArray(conns) && conns.length) { out.connections = conns; break; }
+    }
+    return out;
+  };
+  return true;
+})()`;
+
+const kickBridge = {
+  win: null, ready: null, poll: null, nextId: 1, open: null, ids: new Set(),
+  async ensure(slug) {
+    if (this.win && !this.win.isDestroyed() && this.ready) return this.ready;
+    this.win = new BrowserWindow({ show: false, width: 900, height: 700, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'persist:kick' } });
+    this.win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    const w = this.win;
+    this.ready = (async () => {
+      await w.loadURL('https://kick.com/api/v2/channels/' + encodeURIComponent(slug || 'kick')).catch(() => {});
+      const until = Date.now() + 25000; // wait out any Cloudflare check
+      while (Date.now() < until && !w.isDestroyed()) {
+        const ok = await w.webContents.executeJavaScript('(() => { try { JSON.parse(document.body.innerText); return location.hostname; } catch { return ""; } })()', true).catch(() => '');
+        if (String(ok).endsWith('kick.com')) break;
+        await new Promise(r => setTimeout(r, 700));
+      }
+      if (w.isDestroyed()) return false;
+      await w.webContents.executeJavaScript(KICK_BRIDGE_JS, true);
+      clearInterval(this.poll);
+      this.poll = setInterval(() => this.drain(), 200);
+      return true;
+    })();
+    return this.ready;
+  },
+  async drain() {
+    const w = this.win;
+    if (!w || w.isDestroyed()) return;
+    const q = await w.webContents.executeJavaScript('window.__kb ? window.__kq.splice(0) : null', true).catch(() => null);
+    if (q === null) {
+      // the hidden page reloaded (for example a new Cloudflare check): tell the app its sockets closed, then set up again
+      for (const id of this.ids) this.forward({ t: 'close', id, code: 0, reason: 'Kick page reloaded' });
+      this.ids.clear();
+      await w.webContents.executeJavaScript(KICK_BRIDGE_JS, true).catch(() => {});
+      return;
+    }
+    for (const ev of q) { if (ev.t === 'close') this.ids.delete(ev.id); this.forward(ev); }
+  },
+  forward(ev) { if (win && !win.isDestroyed()) win.webContents.send('kick:event', ev); },
+  async negotiate(slug, room, chan) {
+    room = Number(room) || 0; chan = Number(chan) || 0;
+    if (!room) return { steps: [], error: 'No chatroom ID' };
+    const ok = await this.ensure(slug);
+    if (!ok) return { steps: [], error: 'Could not open Kick' };
+    return this.win.webContents.executeJavaScript(`window.__kneg(${room}, ${chan})`, true).catch((e) => ({ steps: [], error: String(e && e.message || e) }));
+  },
+  async token() {
+    if (!this.win || this.win.isDestroyed()) return { token: '' };
+    return this.win.webContents.executeJavaScript('window.__ktoken()', true).catch(() => ({ token: '' }));
+  },
+  async open(slug, url) {
+    const u = String(url);
+    if (!/^wss:\/\/ws-[a-z0-9]+\.pusher\.com\/app\/[\w]+\?/.test(u) && !/^wss:\/\/[a-z0-9.-]+\.kick\.com\/connection\/websocket(\?.*)?$/.test(u)) return { error: 'Bad address' };
+    const ok = await this.ensure(slug);
+    if (!ok) return { error: 'Could not open Kick' };
+    const id = this.nextId++;
+    this.ids.add(id);
+    await this.win.webContents.executeJavaScript(`window.__kopen(${id}, ${JSON.stringify(url)})`, true).catch(() => {});
+    return { id };
+  },
+  async send(id, data) { if (this.win && !this.win.isDestroyed()) await this.win.webContents.executeJavaScript(`window.__ksend(${Number(id)}, ${JSON.stringify(String(data))})`, true).catch(() => {}); return true; },
+  async close(id) { if (this.win && !this.win.isDestroyed()) await this.win.webContents.executeJavaScript(`window.__kclose(${Number(id)})`, true).catch(() => {}); return true; },
+  stop() { clearInterval(this.poll); this.ids.clear(); if (this.win && !this.win.isDestroyed()) this.win.destroy(); this.win = null; this.ready = null; return true; }
+};
 
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 

@@ -20,6 +20,35 @@ function mix(h1, h2, t) { const a = hexToRgb(h1), b = hexToRgb(h2); return '#' +
 
 const BADGE = { broadcaster: ['HOST', '#E5484D'], moderator: ['MOD', '#3DD9C1'], vip: ['VIP', '#FF8FA3'], subscriber: ['SUB', '#C79BFF'], founder: ['SUB', '#C79BFF'] };
 
+// A WebSocket look-alike whose real connection runs in the hidden kick.com window.
+class BridgeSocket {
+  constructor(url, slug) {
+    this.readyState = 0; this.id = null; this.closed = false;
+    if (!BridgeSocket.wired) {
+      BridgeSocket.wired = true; BridgeSocket.map = new Map(); BridgeSocket.early = new Map();
+      api.onKickEvent((ev) => {
+        const s = BridgeSocket.map.get(ev.id);
+        if (!s) { const list = BridgeSocket.early.get(ev.id) || []; list.push(ev); BridgeSocket.early.set(ev.id, list); return; }
+        s.handle(ev);
+      });
+    }
+    api.kickOpen(slug, url).then((r) => {
+      if (!r || r.error) { this.readyState = 3; this.onclose && this.onclose({ code: 0, reason: (r && r.error) || 'Could not reach Kick' }); return; }
+      this.id = r.id; BridgeSocket.map.set(r.id, this);
+      for (const ev of BridgeSocket.early.get(r.id) || []) this.handle(ev);
+      BridgeSocket.early.delete(r.id);
+      if (this.closed) api.kickClose(r.id);
+    });
+  }
+  handle(ev) {
+    if (ev.t === 'open') { this.readyState = 1; this.onopen && this.onopen(); }
+    else if (ev.t === 'msg') { this.onmessage && this.onmessage({ data: ev.d }); }
+    else if (ev.t === 'close') { this.readyState = 3; BridgeSocket.map.delete(this.id); this.onclose && this.onclose({ code: ev.code, reason: ev.reason }); }
+  }
+  send(s) { if (this.id && this.readyState === 1) api.kickSend(this.id, s); }
+  close() { this.closed = true; if (this.id) api.kickClose(this.id); }
+}
+
 const App = {
   cfg: null, S: null, tw: null, bot: null, page: 'dashboard',
   chat: [], events: [], queue: [], session: { followers: 0, subs: 0, bits: 0, redeems: 0, since: Date.now() },
@@ -141,7 +170,11 @@ const App = {
     tw.on('online', () => this.onOnline());
     tw.on('offline', () => this.onOffline());
     tw.start();
-    this.kick = new KickKit.KickClient(this.cfg.kickPusherKey);
+    this.kick = new KickKit.KickClient(
+      this.cfg.kickPusherKey,
+      api.kickOpen ? (url) => new BridgeSocket(url, (this.S.kick || {}).slug) : undefined,
+      api.kickNegotiate ? (t) => api.kickNegotiate(t.slug, t.chatroomId, t.channelId) : undefined,
+      api.kickToken ? () => api.kickToken() : undefined);
     this.kick.on('chat', (m) => this.onChat(m));
     this.kick.on('event', (e) => this.onEvent(e));
     this.kick.on('clear', (c) => api.emit('chat', { type: 'clear', ...c }));

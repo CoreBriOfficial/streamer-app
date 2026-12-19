@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-beta.3
+
+- **Kick fix.** Kick replaced its old chat system in October 2026, so beta.2 kept reconnecting with "App key … not in this cluster". The app now asks Kick which chat system to use, like kick.com does, gets a guest pass (no Kick login), and connects through a hidden kick.com window.
+- If Kick still can't connect, Settings › Kick shows the exact reason instead of just "reconnecting".
+
 ## 0.1.0-beta.2
 
 - **One chat for Twitch and Kick.** Both chats share one window in the order messages arrive. Kick alerts join the same queue as Twitch alerts and play one after another.

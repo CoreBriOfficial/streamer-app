@@ -1,4 +1,4 @@
-# Streamer App — Beta 0.1.0-beta.2
+# Streamer App — Beta 0.1.0-beta.3
 
 A free desktop app for Twitch streamers: chat, a commands bot, alerts, a chat overlay, channel points, a card pack opener, Discord posts and a schedule maker. Everything runs on the streamer's own PC.
 

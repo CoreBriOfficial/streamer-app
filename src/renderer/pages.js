@@ -688,6 +688,7 @@ App.pages.settings = {
       const st = kc ? kc.state : 'off';
       return `<div class="item"><div class="grow"><b>Kick <span class="tag" style="color:#0E0F13;background:#53FC18">BETA</span></b>
         <div class="small ${st === 'connected' ? 'ok' : 'warn'}">● ${esc(k.name || k.slug)} · ${esc(st)}</div>
+        ${st !== 'connected' && kc && kc.lastProblem ? `<div class="small bad">${esc(kc.lastProblem)}</div>` : ''}
         <div class="muted">Chat and sub, gift and host alerts. Replies on Kick come later.</div></div>
         <button class="btn" data-act="kickDisconnect">Disconnect</button></div>`;
     }
@@ -746,6 +747,7 @@ Object.assign(App.actions, {
   },
   async kickDisconnect() {
     App.kick.disconnect();
+    if (api.kickStop) api.kickStop();
     await App.save('kick', { slug: '', name: '', chatroomId: 0, channelId: 0 });
     App.rerender();
   },

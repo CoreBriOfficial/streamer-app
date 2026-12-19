@@ -68,15 +68,19 @@ fs.mkdirSync(OUT, { recursive: true });
       overlayRestart: async () => ({ port }), copy: async () => true, open: async () => true,
       checkUpdate: async () => ({ available: true, version: '0.1.0-beta.2', notes: '- Faster chat\n- New alert style', url: 'https://github.com/me/app/releases' }),
       kickLookup: async (n) => ({ slug: n.toLowerCase(), name: n, chatroomId: 555, channelId: 777 }),
+      kickNegotiate: async () => ({ steps: ['token 200', 'channels/555/chat/connection 200'], token: 'guest-jwt', ttl: 2700, connections: [{ provider: 'centrifugo', credentials: { url: 'wss://realtime.us-west-2.platform.kick.com/connection/websocket' } }] }),
+      kickToken: async () => ({ token: 'guest-jwt-2', ttl: 2700 }),
       pickMedia: async () => null, savePng: async () => true, exportData: async () => true, importData: async () => false
     };
     // Fake Twitch sockets
     class FakeWS {
-      constructor(url) { this.url = url; this.readyState = 0; setTimeout(() => { this.readyState = 1; this.onopen && this.onopen(); if (url.includes('eventsub')) this.welcome(); if (url.includes('pusher')) this.recv(JSON.stringify({ event: 'pusher:connection_established', data: '{"socket_id":"1.2"}' })); }, 30); }
-      kickSend(sub) {
-        const push = (event, data) => this.recv(JSON.stringify({ event, data: JSON.stringify(data), channel: 'chatrooms.555.v2' }));
-        this.recv(JSON.stringify({ event: 'pusher_internal:subscription_succeeded', channel: sub.data.channel, data: '{}' }));
-        if (!sub.data.channel.startsWith('chatrooms.')) return;
+      constructor(url) { this.url = url; this.readyState = 0; setTimeout(() => { this.readyState = 1; this.onopen && this.onopen(); if (url.includes('eventsub')) this.welcome();  }, 30); }
+      kickSend(sub, id) {
+        // Centrifugo push: pub.data carries Kick's event name and a JSON-encoded payload
+        const push = (event, data) => this.recv(JSON.stringify({ push: { channel: 'chatrooms.555.v2', pub: { data: { event, data: JSON.stringify(data) } } } }));
+        this.recv(JSON.stringify({ id, subscribe: {} }));
+        if (!sub.channel.startsWith('chatrooms.')) return;
+        setTimeout(() => this.recv('{}'), 200);
         setTimeout(() => push('App\\Events\\ChatMessageEvent', { id: 'k1', content: 'hello from kick [emote:37226:KEKLEO]', type: 'message', sender: { id: 1, username: 'KickFan', slug: 'kickfan', identity: { color: '#53FC18', badges: [{ type: 'subscriber' }] } } }), 250);
         setTimeout(() => push('App\\Events\\ChatMessageEvent', { id: 'k2', content: '!socials', type: 'message', sender: { id: 2, username: 'KickViewer', slug: 'kickviewer', identity: { color: '', badges: [] } } }), 350);
         setTimeout(() => push('App\\Events\\GiftedSubscriptionsEvent', { gifter_username: 'KickGifter', gifted_usernames: ['a', 'b'] }), 450);
@@ -96,7 +100,14 @@ fs.mkdirSync(OUT, { recursive: true });
           lines.forEach((l, i) => setTimeout(() => this.recv(l), 150 + i * 120));
         }, 20);
         if (s.startsWith('PRIVMSG')) window.__sent.push(s);
-        if (this.url.includes('pusher')) { try { const m = JSON.parse(s); if (m.event === 'pusher:subscribe') this.kickSend(m); } catch {} }
+        if (this.url.includes('realtime')) {
+          if (s === '{}') { window.__kpong = (window.__kpong || 0) + 1; return; }
+          try {
+            const m = JSON.parse(s);
+            if (m.connect) { window.__ktok = m.connect.token; this.recv(JSON.stringify({ id: m.id, connect: { client: 'c1', version: '6', expires: true, ttl: 2700, ping: 25, pong: true } })); }
+            if (m.subscribe) this.kickSend(m.subscribe, m.id);
+          } catch {}
+        }
       }
       welcome() {
         const msg = (type, payload) => this.recv(JSON.stringify({ metadata: { message_type: type }, payload }));
@@ -143,6 +154,8 @@ fs.mkdirSync(OUT, { recursive: true });
   check(await page.locator('#dashChat .chatline.event:has-text("KickGifter gifted 2 subs")').count() === 1, 'kick gift alert in feed');
   check((await page.evaluate(() => window.__sent)).filter(x => x.includes('Follow me everywhere')).length === 1, 'bot did not answer the Kick !socials on Twitch');
   check(await page.locator('#dashPills:has-text("Kick: connected")').count() === 1, 'kick status pill');
+  check(await page.evaluate(() => window.__ktok) === 'guest-jwt', 'centrifugo connect used the guest token');
+  check(await page.evaluate(() => window.__kpong) >= 1, 'answered centrifugo ping');
 
   // chat panel follows the window height
   const h1 = await page.locator('#dashChat').evaluate(e => e.closest('.chatcard').getBoundingClientRect().bottom);
