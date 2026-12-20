@@ -27,15 +27,44 @@ function chatPanel(id, height) {
     <div class="sendrow"><input class="i" id="${id}In" placeholder="Send a message" data-enter="sendChat" aria-label="Message">
     <button class="btn primary" data-act="sendChat" data-input="${id}In">Send</button></div></section>`;
 }
+// Chat boxes follow new messages until you scroll up. Then a "new messages" button shows, and clicking it jumps back down.
+function wireChat(box) {
+  if (box.dataset.wired) return box.querySelector('.chat-jump');
+  box.dataset.wired = '1'; box.dataset.pinned = '1';
+  const jump = document.createElement('button');
+  jump.className = 'chat-jump'; jump.hidden = true; jump.type = 'button';
+  jump.addEventListener('click', () => scrollChat(box.id));
+  box.appendChild(jump);
+  box.addEventListener('scroll', () => {
+    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    box.dataset.pinned = near ? '1' : '0';
+    if (near) { jump.hidden = true; box.dataset.unseen = '0'; }
+  }, { passive: true });
+  // Emotes load after the line is added and can make it taller; stay at the bottom when that happens.
+  box.addEventListener('load', () => { if (box.dataset.pinned === '1') box.scrollTop = box.scrollHeight; }, true);
+  return jump;
+}
 function appendChat(id, html) {
   const box = document.getElementById(id);
   if (!box) return;
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  box.insertAdjacentHTML('beforeend', html);
-  while (box.children.length > 150) box.firstChild.remove();
-  if (atBottom) box.scrollTop = box.scrollHeight;
+  const jump = wireChat(box);
+  jump.insertAdjacentHTML('beforebegin', html);
+  while (box.children.length > 151 && box.firstElementChild !== jump) box.firstElementChild.remove();
+  if (box.dataset.pinned === '1') box.scrollTop = box.scrollHeight;
+  else {
+    const n = (Number(box.dataset.unseen) || 0) + 1;
+    box.dataset.unseen = String(n);
+    jump.textContent = `↓ ${n} new message${n === 1 ? '' : 's'}`;
+    jump.hidden = false;
+  }
 }
-function scrollChat(id) { const b = document.getElementById(id); if (b) b.scrollTop = b.scrollHeight; }
+function scrollChat(id) {
+  const b = document.getElementById(id);
+  if (!b) return;
+  const jump = wireChat(b);
+  b.dataset.pinned = '1'; b.dataset.unseen = '0'; jump.hidden = true;
+  b.scrollTop = b.scrollHeight;
+}
 
 function updateBanner() {
   const u = App.update;
@@ -85,6 +114,7 @@ App.pages.dashboard = {
   },
   mount() { App.fitChat(); scrollChat('dashChat'); },
   onChat(m) { appendChat('dashChat', App.chatLine(m)); },
+  onSystem(m) { appendChat('dashChat', App.chatLine(m)); },
   onEvent(ev) {
     appendChat('dashChat', `<div class="chatline event">${App.eventText(ev)}</div>`);
     const el = $('#dashEvents'); if (el) el.innerHTML = eventFeed(App.events, 5);
@@ -158,6 +188,7 @@ App.pages.live = {
   },
   unmount() { clearInterval(this.tick); },
   onChat(m) { appendChat('liveChat', App.chatLine(m)); },
+  onSystem(m) { appendChat('liveChat', App.chatLine(m)); },
   onEvent() { const el = $('#liveEvents'); if (el) el.innerHTML = this.feed(); const s = $('#liveStats'); if (s) s.innerHTML = this.stats(); this.onQueue(); },
   onQueue() { const q = $('#liveQueue'); if (q) q.innerHTML = queueList(); const n = $('#liveQn'); if (n) n.textContent = '· ' + App.queue.length; },
   onStream() {

@@ -175,6 +175,13 @@ const App = {
     tw.on('clear', (c) => api.emit('chat', { type: 'clear', ...c }));
     tw.on('stream', (st, was) => { if (st.live !== was) this.renderShell(true); this.noteStreamStart(st); this.call('onStream'); });
     tw.on('chatState', () => this.renderStatus());
+    // If chat was down for a while, say so in chat, so nobody thinks they saw everything.
+    tw.on('chatGap', ({ from, to }) => {
+      const mins = Math.round((to - from) / 60000);
+      if (to - from < 20000) return;
+      const t = (x) => new Date(x).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      this.systemLine(`Twitch chat was disconnected ${mins >= 1 ? 'for ' + mins + ' min ' : ''}(${t(from)} – ${t(to)}) and is back. Messages from that time aren't shown here.`);
+    });
     tw.on('esState', () => this.renderStatus());
     tw.on('warning', (w) => { this.warning = w; this.call('onWarning'); });
     tw.on('online', () => this.onOnline());
@@ -265,6 +272,9 @@ const App = {
 
   bindGlobal() {
     let rt;
+    // Internet back or PC woke up: reconnect now instead of waiting for the old connections to time out.
+    window.addEventListener('online', () => this.reconnectAll('Internet connection came back'));
+    if (api.onResume) api.onResume(() => this.reconnectAll('PC woke up'));
     window.addEventListener('resize', () => { cancelAnimationFrame(rt); rt = requestAnimationFrame(() => { this.fitChat(); this.call('onResize'); }); });
     document.addEventListener('click', (e) => {
       const nav = e.target.closest('[data-page]');
@@ -361,6 +371,16 @@ const App = {
     else this.fireAlert(ev);
     this.recordRecent(ev);
     this.call('onEvent', ev);
+  },
+
+  systemLine(text) {
+    const m = { kind: 'event', id: 'sys' + Date.now(), text: '⚠ ' + text, time: Date.now() };
+    this.chat.push(m); if (this.chat.length > 300) this.chat.shift();
+    this.call('onSystem', m);
+  },
+  reconnectAll(reason) {
+    if (this.tw) this.tw.reconnectNow(reason);
+    if (this.kick && this.kick.reconnectNow) this.kick.reconnectNow();
   },
 
   // "This stream" labels count from when the stream went live.

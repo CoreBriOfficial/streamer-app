@@ -73,8 +73,31 @@
       this.target = target;
       this.open();
     }
+    // Kick's servers talk at least every 25 seconds (Centrifugo) or 2 minutes (Pusher). Long silence means a dead connection.
+    watchSocket(ws, quietMs) {
+      clearInterval(this.watchT);
+      this.lastData = Date.now();
+      this.watchT = setInterval(() => {
+        if (this.ws !== ws) return clearInterval(this.watchT);
+        if (Date.now() - this.lastData > quietMs) {
+          this.lastProblem = 'Kick chat went quiet, reconnecting';
+          clearInterval(this.watchT);
+          try { ws.close(); } catch {}
+          this.closed(ws);
+        }
+      }, 5000);
+    }
+    reconnectNow() {
+      const t = this.target;
+      if (!t) return;
+      const w = this.ws; this.ws = null;
+      clearInterval(this.ping); clearInterval(this.watchT); clearTimeout(this.refreshT); clearTimeout(this.retryT);
+      try { w && w.close(); } catch {}
+      this.retry = 0; this.open();
+    }
     disconnect() {
       this.target = null;
+      clearInterval(this.watchT);
       clearInterval(this.ping); clearTimeout(this.refreshT); clearTimeout(this.retryT);
       if (this.ws) { const w = this.ws; this.ws = null; try { w.close(); } catch {} }
       this.setState('off');
@@ -133,7 +156,8 @@
     }
     closed(ws, ev) {
       if (this.ws !== ws) return;
-      clearInterval(this.ping); clearTimeout(this.refreshT);
+      this.ws = null;
+      clearInterval(this.ping); clearInterval(this.watchT); clearTimeout(this.refreshT);
       if (!this.target) return this.setState('off');
       if (ev && (ev.code || ev.reason) && !/server said|server error|disconnected/.test(this.lastProblem)) {
         this.lastProblem = 'Connection closed' + (ev.code ? ' (code ' + ev.code + ')' : '') + (ev.reason ? ': ' + ev.reason : '');
@@ -148,7 +172,9 @@
       let nextId = 1, chatSubId = 0;
       const send = (o) => ws.readyState === 1 && ws.send(JSON.stringify(o));
       ws.onopen = () => send({ id: nextId++, connect: { token: plan.token, name: 'js' } });
+      this.watchSocket(ws, 75000);
       ws.onmessage = (e) => {
+        if (this.ws === ws) this.lastData = Date.now();
         for (const line of String(e.data).split('\n')) {
           if (!line.trim()) continue;
           let m; try { m = JSON.parse(line); } catch { continue; }
@@ -191,7 +217,9 @@
       const ws = this.makeSocket(plan.url);
       this.ws = ws;
       const send = (event, data) => ws.readyState === 1 && ws.send(JSON.stringify({ event, data }));
+      this.watchSocket(ws, 150000);
       ws.onmessage = (e) => {
+        if (this.ws === ws) this.lastData = Date.now();
         let m; try { m = JSON.parse(e.data); } catch { return; }
         let data = m.data;
         if (typeof data === 'string') { try { data = JSON.parse(data); } catch { /* keep string */ } }

@@ -19,6 +19,17 @@
 - Top and count labels work for this stream, today, this week, this month or all time, from Twitch, Kick or both.
 - Label text, font, size, color, outline, background, letter spacing, alignment, bold, italic, all caps and shadow, plus an animation when the label changes.
 - Starter labels: Latest follower, Latest subscriber and Top gifter this month.
+- "New messages" button in chat when you scroll up; click it to jump back to the newest message.
+- A notice in chat when Twitch chat was disconnected, with how long and when.
+
+### Fixed
+- Twitch chat could silently stop updating (for example after a Wi-Fi drop or router hiccup) while still showing as connected. The app now checks the connection every minute and reconnects within about 15 seconds.
+- Kick chat and Twitch follow/redeem events get the same automatic reconnect.
+- Chat, alerts and timers no longer slow down when the app is minimized or behind a game.
+- Chat reconnects right away when the PC wakes from sleep or the internet comes back.
+- Twitch login is renewed before reconnecting chat, so long streams don't get stuck reconnecting.
+- Chat no longer stops following new messages when wide emotes load.
+- One broken chat message can no longer stop the rest of chat from showing.
 
 ## 0.1.0-beta.8
 

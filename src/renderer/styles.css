@@ -182,3 +182,7 @@ canvas.sched { width: 100%; max-width: 460px; aspect-ratio: 1; border-radius: va
 .ev-kinds { margin: 6px 0 4px; }
 
 .lb-stage iframe { height: 120px; }
+
+/* "new messages" button in chat boxes */
+.chat-jump { position: sticky; bottom: 8px; display: block; margin: 6px auto 0; z-index: 2; background: var(--accent); color: var(--accent-text); border: 0; border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+.chat-jump[hidden] { display: none; }

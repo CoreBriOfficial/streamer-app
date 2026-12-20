@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('api', {
   kickClose: call('kick:close'),
   kickStop: call('kick:stop'),
   onKickEvent: (fn) => { const h = (_e, ev) => fn(ev); ipcRenderer.on('kick:event', h); return () => ipcRenderer.removeListener('kick:event', h); },
+  onResume: (fn) => ipcRenderer.on('app:resume', () => fn()),
   pickMedia: call('media:pick'),
   savePng: call('png:save'),
   exportData: call('data:export'),

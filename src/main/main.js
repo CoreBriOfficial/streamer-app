@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, dialog, clipboard, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, clipboard, safeStorage, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Store } = require('./store');
@@ -29,7 +29,9 @@ function createWindow() {
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
-      contextIsolation: true, nodeIntegration: false, sandbox: true
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+      // Chat, alerts and timers must keep running at full speed while the window is minimized or behind a game.
+      backgroundThrottling: false
     }
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
@@ -292,6 +294,8 @@ function moveOldData() {
 
 app.whenReady().then(async () => {
   moveOldData();
+  // After the PC wakes up, old connections are usually dead: tell the window to reconnect right away.
+  powerMonitor.on('resume', () => { if (win && !win.isDestroyed()) win.webContents.send('app:resume'); });
   store = new Store(path.join(app.getPath('userData'), 'settings.json'));
   registerIpc();
   await startOverlayServer();

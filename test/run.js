@@ -272,6 +272,79 @@ test('labels: latest, top and counts for each period', () => {
   assert(!d.log.some(e => e.u === 'oldbig'), 'old events leave the log');
 });
 
+test('Twitch chat notices a silent drop and reconnects', async () => {
+  const sockets = [];
+  class FakeWS {
+    constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this); setTimeout(() => { this.readyState = 1; this.onopen && this.onopen(); }, 5); }
+    send(x) {
+      this.sent.push(x);
+      if (this.dead) return; // a dead connection swallows everything and never says it closed
+      const reply = (line) => setTimeout(() => this.onmessage && this.onmessage({ data: line }), 5);
+      if (x.startsWith('JOIN')) reply(':teststreamer!teststreamer@teststreamer.tmi.twitch.tv JOIN #teststreamer');
+      if (x.startsWith('PING')) reply(':tmi.twitch.tv PONG tmi.twitch.tv :hearth');
+    }
+    close() { this.readyState = 3; }
+  }
+  const oldWS = global.WebSocket, oldIRC = global.IRC;
+  global.WebSocket = FakeWS; global.IRC = IRC;
+  delete require.cache[require.resolve('../src/renderer/twitch.js')];
+  const { TwitchClient } = require('../src/renderer/twitch.js');
+  const tw = new TwitchClient({ request: async () => ({ ok: false }) });
+  tw.tok = { access: 'a', refresh: 'r', expiresAt: Date.now() + 3600000 };
+  tw.user = { id: '1', login: 'teststreamer', name: 'TestStreamer' };
+  tw.chatPingAfter = 120; tw.chatPongWait = 80; tw.chatCheckEvery = 20;
+  tw.connectEventSub = () => {};
+  const gaps = [], chats = [];
+  tw.on('chatGap', g => gaps.push(g));
+  tw.on('chat', c => chats.push(c.text));
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  try {
+    tw.stopped = false; tw.connectChat();
+    await sleep(60);
+    assert.strictEqual(tw.chatState, 'connected');
+    await sleep(300);
+    assert.strictEqual(sockets.length, 1, 'a healthy but quiet chat answers pings and stays');
+    assert(sockets[0].sent.some(x => x.startsWith('PING')), 'pings Twitch when chat is quiet');
+    sockets[0].dead = true; // Wi-Fi drops: no close event, nothing comes back
+    await sleep(1600);
+    assert(sockets.length >= 2, 'opened a new connection after the silent drop');
+    assert.strictEqual(tw.chatState, 'connected', 'back to connected');
+    assert.strictEqual(gaps.length, 1, 'tells the app chat was down');
+    const live = sockets[sockets.length - 1];
+    live.onmessage({ data: '@display-name=Amy;id=x1 :amy!amy@amy.tmi.twitch.tv PRIVMSG #teststreamer :hello again' });
+    assert.deepStrictEqual(chats, ['hello again'], 'messages flow on the new connection');
+    sockets[0].onmessage && sockets[0].onmessage({ data: '@id=x2 :bob!bob@bob PRIVMSG #teststreamer :ghost' });
+    assert.deepStrictEqual(chats, ['hello again'], 'the dead connection is ignored');
+    tw.reconnectNow('PC woke up');
+    await sleep(60);
+    assert.strictEqual(tw.chatState, 'connected', 'reconnect after waking up');
+  } finally {
+    tw.stop(); global.WebSocket = oldWS; global.IRC = oldIRC;
+  }
+});
+
+test('Kick chat notices a silent drop and reconnects', async () => {
+  const sockets = [];
+  const make = () => { const ws = { readyState: 1, sent: [], send(x) { this.sent.push(x); if (!this.dead) { const m = JSON.parse(x); if (m.connect) setTimeout(() => this.onmessage({ data: JSON.stringify({ id: m.id, connect: { client: 'c' } }) }), 5); if (m.subscribe) setTimeout(() => this.onmessage({ data: JSON.stringify({ id: m.id, subscribe: {} }) }), 5); } }, close() { this.readyState = 3; clearInterval(this.pinger); } }; sockets.push(ws); setTimeout(() => ws.onopen && ws.onopen(), 5);
+    ws.pinger = setInterval(() => { if (!ws.dead && ws.readyState === 1 && ws.onmessage) ws.onmessage({ data: '{}' }); }, 40); // Kick's server pings regularly
+    return ws; };
+  const k = new Kick.KickClient('', make, async () => ({ connections: [{ provider: 'centrifugo', credentials: { url: 'wss://realtime.example.kick.com/connection/websocket' } }], token: 't' }));
+  const states = [];
+  k.on('state', s => states.push(s));
+  const realWatch = k.watchSocket.bind(k);
+  k.watchSocket = (ws) => { realWatch(ws, 150); clearInterval(k.watchT); k.watchT = setInterval(() => { if (k.ws !== ws) return clearInterval(k.watchT); if (Date.now() - k.lastData > 150) { clearInterval(k.watchT); try { ws.close(); } catch {} k.closed(ws); } }, 20); };
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  try {
+    k.connect({ chatroomId: 5, channelId: 6 });
+    await sleep(150);
+    assert.strictEqual(k.state, 'connected', 'first connect: ' + states.join(' > ') + ' ' + k.lastProblem);
+    sockets[0].dead = true;
+    await sleep(2000);
+    assert(sockets.length >= 2, 'opened a new Kick connection');
+    assert.strictEqual(k.state, 'connected', 'reconnected: ' + states.join(' > ') + ' | ' + k.lastProblem + ' | sockets ' + sockets.length);
+  } finally { k.disconnect(); sockets.forEach(w => clearInterval(w.pinger)); }
+});
+
 test('giveaway entries, rules and winner picks', () => {
   const g = { keyword: '!enter', who: 'everyone', open: true, round: 1, removeWinners: true, entries: [], winners: [] };
   const m = (login, text, extra = {}) => ({ kind: 'chat', login, name: login, text, platform: 'twitch', ...extra });
@@ -301,7 +374,7 @@ test('giveaway entries, rules and winner picks', () => {
 });
 
 (async () => {
-  for (const [name, fn] of tests) {
+  for (const [name, fn] of tests.filter(([n]) => !process.env.ONLY || n.includes(process.env.ONLY))) {
     try { await fn(); passed++; console.log('  ok  ' + name); }
     catch (e) { console.log('  FAIL ' + name + '\n       ' + (e.stack || e).split('\n').slice(0, 3).join('\n       ')); process.exitCode = 1; }
   }

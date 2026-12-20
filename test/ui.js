@@ -321,6 +321,17 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   await page.waitForTimeout(150);
   check(await page.locator('.chatline img.e[src*="cdn.7tv.app/emote/e1"]').count() >= 1, '7TV emote shows in chat');
   check(await page.locator('.chatline img.e[src*="cdn.betterttv.net/emote/b1"]').count() >= 1, 'BTTV emote shows in chat');
+  // Scrolling up pauses chat and shows a "new messages" button; clicking it jumps back down
+  await page.evaluate(() => { for (let i = 0; i < 40; i++) App.onChat({ kind: 'chat', id: 'f' + i, login: 'filler', name: 'filler', color: '#aaa', badges: {}, text: 'line ' + i, platform: 'twitch', time: Date.now() }); });
+  await page.evaluate(() => { const b = document.getElementById('dashChat'); b.scrollTop = 0; b.dispatchEvent(new Event('scroll')); });
+  await page.evaluate(() => { for (let i = 0; i < 3; i++) App.onChat({ kind: 'chat', id: 'n' + i, login: 'later', name: 'later', color: '#aaa', badges: {}, text: 'new ' + i, platform: 'twitch', time: Date.now() }); });
+  check(await page.locator('#dashChat .chat-jump:visible:has-text("3 new messages")').count() === 1, 'new messages button shows when scrolled up');
+  await page.click('#dashChat .chat-jump'); await page.waitForTimeout(100);
+  check(await page.evaluate(() => { const b = document.getElementById('dashChat'); return b.scrollHeight - b.scrollTop - b.clientHeight < 5; }), 'jumps back to the newest message');
+  await page.evaluate(() => App.tw.emit('chatGap', { from: Date.now() - 12 * 60000, to: Date.now() }));
+  check(await page.locator('#dashChat .chatline.event:has-text("was disconnected for 12 min")').count() === 1, 'chat says when it was disconnected');
+  await page.screenshot({ path: path.join(OUT, '37-chat-gap-notice.png') });
+
   // Giveaways
   await page.click('nav.side a[data-page="giveaways"]'); await page.waitForTimeout(200);
   await page.fill('[data-bind="giveaway.keyword"]', '!hearth'); await page.press('[data-bind="giveaway.keyword"]', 'Tab'); await page.waitForTimeout(200);

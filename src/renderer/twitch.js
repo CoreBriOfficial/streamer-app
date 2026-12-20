@@ -167,6 +167,7 @@
     }
     stop() {
       this.stopped = true;
+      clearInterval(this.chatPing);
       try { this.chatWs && this.chatWs.close(); } catch {}
       try { this.esWs && this.esWs.close(); } catch {}
       this.chatWs = null; this.esWs = null;
@@ -176,11 +177,58 @@
     setChatState(s, detail) { this.chatState = s; this.emit('chatState', s, detail); }
     setEsState(s, detail) { this.esState = s; this.emit('esState', s, detail); }
 
-    connectChat() {
+    // Forces a fresh chat and events connection, e.g. after the PC wakes from sleep or the internet comes back.
+    reconnectNow(reason) {
       if (this.stopped || !this.user) return;
+      this.chatRetry = 0; this.esRetry = 0;
+      if (this.chatWs) this.chatLost(this.chatWs, reason || 'reconnect', 0);
+      else this.connectChat();
+      const es = this.esWs;
+      if (es) { this.esWs = null; clearTimeout(this.esWatch); try { es.onclose = null; es.close(); } catch {} }
+      this.connectEventSub();
+    }
+
+    // Called once per dead connection: forget it and try again after `wait` ms.
+    chatLost(ws, reason, wait) {
+      if (this.chatWs !== ws) return;
+      this.chatWs = null;
+      clearInterval(this.chatPing);
+      try { ws.onclose = null; ws.close(); } catch {}
+      if (this.stopped) return this.setChatState('off');
+      if (this.chatLiveSince) { this.chatDownSince = this.chatDownSince || this.chatLastData || Date.now(); this.chatLiveSince = 0; }
+      this.setChatState('reconnecting', reason);
+      if (wait == null) wait = Math.min(30000, 1000 * Math.pow(2, this.chatRetry++));
+      clearTimeout(this.chatRetryTimer);
+      this.chatRetryTimer = setTimeout(() => this.connectChat(), wait);
+    }
+
+    async connectChat(refreshed) {
+      if (this.stopped || !this.user) return;
+      // A login that is about to run out would be turned away, so renew it before connecting.
+      if (!refreshed && this.tok && this.tok.expiresAt && this.tok.expiresAt - Date.now() < 5 * 60000) {
+        await this.refresh().catch(() => false);
+        return this.connectChat(true);
+      }
+      if (this.chatWs) return;
       this.setChatState('connecting');
       const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
       this.chatWs = ws;
+      // Watchdog: a connection can die silently (Wi-Fi drop, sleep, router), leaving chat frozen with no error.
+      // If Twitch has been quiet for a minute, ping it; no answer within 15 seconds means reconnect.
+      const PING_AFTER = this.chatPingAfter || 60000, PONG_WAIT = this.chatPongWait || 15000;
+      let waitingSince = 0;
+      this.chatLastData = Date.now();
+      clearInterval(this.chatPing);
+      this.chatPing = setInterval(() => {
+        if (this.chatWs !== ws) return clearInterval(this.chatPing);
+        if (ws.readyState === 0 && Date.now() - this.chatLastData > PING_AFTER) return this.chatLost(ws, 'Twitch chat did not answer');
+        if (ws.readyState !== 1) return;
+        if (waitingSince && Date.now() - waitingSince > PONG_WAIT) return this.chatLost(ws, 'Twitch chat stopped answering');
+        if (!waitingSince && Date.now() - this.chatLastData > PING_AFTER) {
+          waitingSince = Date.now();
+          try { ws.send('PING :hearth'); } catch { this.chatLost(ws, 'Twitch chat connection broke'); }
+        }
+      }, this.chatCheckEvery || 5000);
       ws.onopen = () => {
         ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
         ws.send('PASS oauth:' + this.tok.access);
@@ -188,33 +236,39 @@
         ws.send('JOIN #' + this.user.login);
       };
       ws.onmessage = (ev) => {
+        if (this.chatWs !== ws) return;
+        this.chatLastData = Date.now();
+        waitingSince = 0;
         for (const line of String(ev.data).split('\r\n')) {
           if (!line) continue;
           const p = IRC.parseLine(line);
           if (p.command === 'PING') { ws.send('PONG :' + p.trailing); continue; }
+          if (p.command === 'PONG') continue;
           if (p.command === '001') { this.chatRetry = 0; }
-          if (p.command === 'JOIN') this.setChatState('connected');
-          if (p.command === 'RECONNECT') { ws.close(); continue; }
-          if (p.command === 'NOTICE' && /authentication failed|improperly formatted auth/i.test(p.trailing)) {
-            this.refresh().then(ok => { if (!ok) this.setChatState('error', 'Twitch login expired. Log in again.'); });
-            ws.close();
-            continue;
+          if (p.command === 'JOIN' && this.user && p.prefix.split('!')[0] === this.user.login) {
+            this.setChatState('connected');
+            this.chatLiveSince = Date.now();
+            if (this.chatDownSince) { this.emit('chatGap', { from: this.chatDownSince, to: Date.now() }); this.chatDownSince = 0; }
           }
+          if (p.command === 'RECONNECT') { this.chatLost(ws, 'Twitch asked to reconnect', 500); return; }
+          if (p.command === 'NOTICE' && /authentication failed|improperly formatted auth/i.test(p.trailing)) {
+            this.chatLost(ws, 'Renewing your Twitch login', 60000);
+            this.refresh().then(ok => {
+              if (ok) { clearTimeout(this.chatRetryTimer); this.connectChat(true); } else { clearTimeout(this.chatRetryTimer); this.setChatState('error', 'Twitch login expired. Log in again.'); }
+            });
+            return;
+          }
+          try {
           const chat = IRC.toChat(p);
           if (chat) { this.emit('chat', chat); continue; }
           const ev2 = IRC.toEvent(p);
           if (ev2) { this.emit('event', ev2); continue; }
           if (p.command === 'CLEARMSG') this.emit('clear', { id: p.tags['target-msg-id'] });
           if (p.command === 'CLEARCHAT') this.emit('clear', { login: p.trailing || null });
+          } catch (e) { console.error('chat line failed', e, line); } // one bad message must never stop the rest
         }
       };
-      ws.onclose = () => {
-        if (this.chatWs !== ws) return;
-        this.setChatState('reconnecting');
-        if (this.stopped) return this.setChatState('off');
-        const wait = Math.min(30000, 1000 * Math.pow(2, this.chatRetry++));
-        setTimeout(() => this.connectChat(), wait);
-      };
+      ws.onclose = () => this.chatLost(ws, 'Chat connection closed');
       ws.onerror = () => {};
     }
 
@@ -234,7 +288,9 @@
       const old = this.esWs;
       this.esWs = ws;
       let keepalive = 30;
-      const watch = () => { clearTimeout(this.esWatch); this.esWatch = setTimeout(() => { if (this.esWs === ws) ws.close(); }, (keepalive + 10) * 1000); };
+      // Twitch sends something at least every `keepalive` seconds. Silence means the connection died quietly.
+      const watch = () => { clearTimeout(this.esWatch); this.esWatch = setTimeout(() => this.esLost(ws), (keepalive + 10) * 1000); };
+      watch();
       ws.onmessage = async (ev) => {
         watch();
         let m; try { m = JSON.parse(ev.data); } catch { return; }
@@ -253,15 +309,20 @@
           this.emit('warning', 'Twitch stopped sending ' + m.payload.subscription.type + ' events (' + m.payload.subscription.status + ').');
         }
       };
-      ws.onclose = () => {
-        if (this.esWs !== ws) return;
-        clearTimeout(this.esWatch);
-        if (this.stopped) return this.setEsState('off');
-        this.setEsState('reconnecting');
-        const wait = Math.min(30000, 1000 * Math.pow(2, this.esRetry++));
-        setTimeout(() => this.connectEventSub(), wait);
-      };
+      ws.onclose = () => this.esLost(ws);
       ws.onerror = () => {};
+    }
+
+    esLost(ws) {
+      if (this.esWs !== ws) return;
+      this.esWs = null;
+      clearTimeout(this.esWatch);
+      try { ws.onclose = null; ws.close(); } catch {}
+      if (this.stopped) return this.setEsState('off');
+      this.setEsState('reconnecting');
+      const wait = Math.min(30000, 1000 * Math.pow(2, this.esRetry++));
+      clearTimeout(this.esRetryTimer);
+      this.esRetryTimer = setTimeout(() => this.connectEventSub(), wait);
     }
 
     async subscribeAll(sessionId) {
