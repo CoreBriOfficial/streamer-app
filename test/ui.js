@@ -21,20 +21,20 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
     overlayDir: path.join(__dirname, '..', 'src', 'overlays'), mediaDir: OUT,
     getConfig: (n) => n === 'labels' ? { labels: state.labels, log: (state.labelData || {}).log, totals: (state.labelData || {}).totals, streamStart: (state.labelData || {}).streamStart || 0, appStart: 0 } : n === 'events' ? { widgets: state.eventWidgets, recent: state.recentEvents } : n === 'chat' ? { ...state.chatOverlay, kickOn: !!(state.kick && state.kick.slug) } : n === 'alerts' ? { ...state.alerts, masterVolume: 0.8 } : n === 'packs' ? { cards: state.packs.cards, cardsPerPack: 3, accent: '#3DD9C1' } : undefined
   });
-  await ov.listen(0);
+  await ov.listen(process.env.SHOWCASE ? 17800 : 0);
   const port = ov.server.address().port;
 
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 } });
   // Emote pictures come from CDNs this test machine can't reach, so stand-in pictures are served for them.
-  const fakeEmote = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'icon.png'));
+  const fakeEmote = fs.readFileSync(path.join(__dirname, 'fixtures', 'emote.png'));
   for (const host of ['https://static-cdn.jtvnw.net/**', 'https://files.kick.com/**', 'https://cdn.7tv.app/**', 'https://cdn.betterttv.net/**', 'https://cdn.frankerfacez.com/**'])
     await ctx.route(host, r => r.fulfill({ status: 200, contentType: 'image/png', body: fakeEmote }));
   const errors = [];
   await ctx.exposeBinding('__emit', (_s, ch, d) => ov.broadcast(ch, d));
   // keep the overlay server's settings in step with the app window's, like the real app does
   await ctx.exposeBinding('__nodeSet', (_s, k, v) => { const p = k.split('.'); let o = state; for (let i = 0; i < p.length - 1; i++) { if (o[p[i]] == null) o[p[i]] = {}; o = o[p[i]]; } o[p[p.length - 1]] = v; });
-  await ctx.addInitScript(({ state, port }) => {
+  await ctx.addInitScript(({ state, port, show }) => {
     if (location.protocol !== 'file:') return;
     const S = state; window.__sent = []; window.__discord = [];
     const getK = (k) => !k ? S : k.split('.').reduce((o, x) => o == null ? undefined : o[x], S);
@@ -48,7 +48,7 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
     window.api = {
       get: async (k) => structuredClone(getK(k)), set: async (k, v) => { setK(k, structuredClone(v)); window.__nodeSet(k, v); return true; },
       getSecret: async () => ({ access: 'tok', refresh: 'ref', expiresAt: Date.now() + 3600e3 }), setSecret: async () => true,
-      config: async () => ({ appName: 'Hearth Live', version: '0.1.0-beta.1', twitchClientId: '', updateRepo: 'me/app', betaUnlocksPro: true }),
+      config: async () => ({ appName: 'Hearth Live', version: show ? show.version : '0.1.0-beta.1', twitchClientId: '', updateRepo: 'me/app', betaUnlocksPro: true }),
       request: async ({ url, method = 'GET', body }) => {
         const u = new URL(url); const p = u.pathname;
         if (u.hostname === '7tv.io' && p.startsWith('/v3/users/twitch/')) return ok({ emote_set: { emotes: [{ id: 'e1', name: 'catJAM', data: { host: { url: '//cdn.7tv.app/emote/e1', files: [{ name: '1x.webp' }] } } }] } });
@@ -77,7 +77,7 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
       emit: async (ch, d) => window.__emit(ch, d),
       overlayInfo: async () => ({ port, base: 'http://127.0.0.1:' + port, viewers: { chat: 1, alerts: 1, packs: 1 } }),
       overlayRestart: async () => ({ port }), copy: async () => true, open: async () => true,
-      checkUpdate: async () => ({ available: true, version: '0.1.0-beta.2', notes: '- Faster chat\n- New alert style', url: 'https://github.com/me/app/releases' }),
+      checkUpdate: async () => show ? { available: false } : ({ available: true, version: '0.1.0-beta.2', notes: '- Faster chat\n- New alert style', url: 'https://github.com/me/app/releases' }),
       kickLookup: async (n) => ({ slug: n.toLowerCase(), name: n, chatroomId: 555, channelId: 777 }),
       kickNegotiate: async () => ({ steps: ['token 200', 'channels/555/chat/connection 200'], token: 'guest-jwt', ttl: 2700, connections: [{ provider: 'centrifugo', credentials: { url: 'wss://realtime.us-west-2.platform.kick.com/connection/websocket' } }] }),
       kickToken: async () => ({ token: 'guest-jwt-2', ttl: 2700 }),
@@ -130,7 +130,7 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
       close() { this.readyState = 3; }
     }
     window.WebSocket = FakeWS;
-  }, { state, port });
+  }, { state, port, show: process.env.SHOWCASE ? { version: require('../package.json').version } : null });
 
   const page = await ctx.newPage();
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|static-cdn|net::ERR/.test(m.text())) errors.push(m.text()); });
@@ -155,7 +155,7 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   check(await page.locator('#dashChat img.e[src*="jtvnw"]').count() === 1, 'twitch emote image rendered');
   const sent = await page.evaluate(() => window.__sent);
   check(sent.some(s => s.includes('Follow me everywhere')), 'bot answered !socials: ' + JSON.stringify(sent));
-  check(await page.locator('text=Version 0.1.0-beta.2 is ready').count() === 1, 'update banner');
+  if (!process.env.SHOWCASE) check(await page.locator('text=Version 0.1.0-beta.2 is ready').count() === 1, 'update banner');
   await page.screenshot({ path: path.join(OUT, '1-dashboard.png') });
 
   // Kick chat and alerts
