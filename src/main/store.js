@@ -71,7 +71,7 @@ const DEFAULTS = {
   },
   appearance: { theme: 'hearth', custom: null },
   migrations: {},
-  settings: { overlayPort: 17800, onlyAlertWhenLive: false, masterVolume: 0.8 },
+  settings: { overlayPort: 17800, onlyAlertWhenLive: false, masterVolume: 0.8, logChat: true },
   emotes: { seventv: true, bttv: true, ffz: true },
   // Recent events widgets (Widgets › Recent events). Each one is its own OBS source.
   eventWidgets: [

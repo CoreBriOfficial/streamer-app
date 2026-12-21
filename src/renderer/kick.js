@@ -65,7 +65,7 @@
     }
     on(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); }
     emit(ev, ...a) { for (const f of this.handlers[ev] || []) { try { f(...a); } catch (e) { console.error(e); } } }
-    setState(s, detail) { this.state = s; this.detail = detail || ''; this.emit('state', s, detail); }
+    setState(s, detail) { if (s !== this.state || detail) this.emit('log', 'kick-chat', `state: ${s}${detail ? ' (' + detail + ')' : ''}`); this.state = s; this.detail = detail || ''; this.emit('state', s, detail); }
 
     connect(target) {
       this.disconnect();
@@ -81,6 +81,7 @@
         if (this.ws !== ws) return clearInterval(this.watchT);
         if (Date.now() - this.lastData > quietMs) {
           this.lastProblem = 'Kick chat went quiet, reconnecting';
+          this.emit('log', 'kick-chat', `watchdog: nothing from Kick for ${Math.round((Date.now() - this.lastData) / 1000)}s`);
           clearInterval(this.watchT);
           try { ws.close(); } catch {}
           this.closed(ws);
@@ -199,7 +200,7 @@
             continue;
           }
           if (m.id && m.id === chatSubId && m.subscribe !== undefined) { this.lastProblem = ''; this.setState('connected'); continue; }
-          if (m.disconnect) { this.lastProblem = 'Kick disconnected the chat: ' + (m.disconnect.reason || '') + (m.disconnect.code ? ' (code ' + m.disconnect.code + ')' : ''); continue; }
+          if (m.disconnect) { this.emit('log', 'kick-chat', 'Kick sent disconnect: ' + JSON.stringify(m.disconnect)); this.lastProblem = 'Kick disconnected the chat: ' + (m.disconnect.reason || '') + (m.disconnect.code ? ' (code ' + m.disconnect.code + ')' : ''); continue; }
           const push = m.push || (m.result && m.result.channel ? m.result : null);
           if (push && push.pub) {
             const d = push.pub.data;

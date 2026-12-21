@@ -82,4 +82,6 @@ Pro is free for all testers during the beta.
 
 ## Report a bug
 
+Go to **Settings › Logs & troubleshooting** and click **Save this session's log**. Send that file with your report. It shows exactly when chat or alerts connected, dropped or reconnected. Logs stay on your PC until you send them, and they never include your Twitch login.
+
 Tell us what you clicked, what you expected and what happened, and include a screenshot if you can.

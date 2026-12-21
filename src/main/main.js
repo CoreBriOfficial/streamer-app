@@ -5,6 +5,10 @@ const fs = require('fs');
 const { Store } = require('./store');
 const { createOverlayServer } = require('./server');
 const net = require('./net');
+const os = require('os');
+const { createLogger } = require('./logger');
+let logger = null;
+const mlog = (area, text) => { try { logger && logger.write(area, text); } catch {} };
 
 const ROOT = path.join(__dirname, '..', '..');
 let config = {};
@@ -35,6 +39,12 @@ function createWindow() {
     }
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  // Things that can make chat look frozen, written to the session log.
+  win.on('unresponsive', () => mlog('app', 'window stopped responding'));
+  win.on('responsive', () => mlog('app', 'window responding again'));
+  win.on('minimize', () => mlog('app', 'window minimized'));
+  win.on('restore', () => mlog('app', 'window restored'));
+  win.webContents.on('render-process-gone', (_e, d) => { mlog('error', `app page crashed (${d.reason}, exit ${d.exitCode}), reloading`); if (win && !win.isDestroyed()) win.reload(); });
   // Closing the main window quits the app. The hidden kick.com window must not keep it running in the background.
   win.on('closed', () => { win = null; kickBridge.stop(); app.quit(); });
   // Never navigate the app window away; open web links in the normal browser.
@@ -116,6 +126,22 @@ function registerIpc() {
     return { name };
   });
 
+  // Session logs
+  ipcMain.on('log:lines', (_e, lines) => { try { logger && logger.writeMany(Array.isArray(lines) ? lines.slice(0, 2000) : []); } catch {} });
+  ipcMain.handle('log:info', () => logger ? { file: path.basename(logger.file), dir: logger.dir, sessions: logger.list().slice(0, 8) } : null);
+  ipcMain.handle('log:open', () => { if (logger) { logger.flush(); return shell.openPath(logger.dir); } });
+  ipcMain.handle('log:save', async (_e, name) => {
+    if (!logger) return { error: 'Logs are not available.' };
+    logger.flush();
+    const pick = String(name || path.basename(logger.file));
+    if (!/^session-[\w-]+\.log$/.test(pick)) return { error: 'That log was not found.' };
+    const src = path.join(logger.dir, pick);
+    if (!fs.existsSync(src)) return { error: 'That log was not found.' };
+    const r = await dialog.showSaveDialog(win, { title: 'Save log', defaultPath: path.join(app.getPath('desktop'), 'HearthLive-' + pick), filters: [{ name: 'Log', extensions: ['log', 'txt'] }] });
+    if (r.canceled || !r.filePath) return null;
+    fs.copyFileSync(src, r.filePath);
+    return { saved: r.filePath };
+  });
   ipcMain.handle('png:save', async (_e, base64, suggested) => {
     const r = await dialog.showSaveDialog(win, { defaultPath: suggested || 'schedule.png', filters: [{ name: 'PNG', extensions: ['png'] }] });
     if (r.canceled || !r.filePath) return false;
@@ -295,12 +321,19 @@ function moveOldData() {
 app.whenReady().then(async () => {
   moveOldData();
   // After the PC wakes up, old connections are usually dead: tell the window to reconnect right away.
-  powerMonitor.on('resume', () => { if (win && !win.isDestroyed()) win.webContents.send('app:resume'); });
+  try {
+    logger = createLogger(path.join(app.getPath('userData'), 'logs'));
+    mlog('app', `Hearth Live ${app.getVersion()} started · Windows ${os.release()} · Electron ${process.versions.electron} · ${Intl.DateTimeFormat().resolvedOptions().timeZone} · ${Math.round(os.totalmem() / 1073741824)} GB RAM`);
+  } catch (e) { console.error('log', e); }
+  powerMonitor.on('suspend', () => mlog('app', 'PC going to sleep'));
+  powerMonitor.on('resume', () => { mlog('app', 'PC woke up'); if (win && !win.isDestroyed()) win.webContents.send('app:resume'); });
+  powerMonitor.on('lock-screen', () => mlog('app', 'PC locked'));
+  powerMonitor.on('unlock-screen', () => mlog('app', 'PC unlocked'));
   store = new Store(path.join(app.getPath('userData'), 'settings.json'));
   registerIpc();
   await startOverlayServer();
   createWindow();
 });
 
-app.on('before-quit', () => { try { store && store.saveNow(); } catch {} try { kickBridge.stop(); } catch {} });
+app.on('before-quit', () => { mlog('app', 'closing'); try { logger && logger.flush(); } catch {} try { store && store.saveNow(); } catch {} try { kickBridge.stop(); } catch {} });
 app.on('window-all-closed', () => app.quit());

@@ -81,6 +81,10 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
       kickLookup: async (n) => ({ slug: n.toLowerCase(), name: n, chatroomId: 555, channelId: 777 }),
       kickNegotiate: async () => ({ steps: ['token 200', 'channels/555/chat/connection 200'], token: 'guest-jwt', ttl: 2700, connections: [{ provider: 'centrifugo', credentials: { url: 'wss://realtime.us-west-2.platform.kick.com/connection/websocket' } }] }),
       kickToken: async () => ({ token: 'guest-jwt-2', ttl: 2700 }),
+      logLines: (lines) => { (window.__logs = window.__logs || []).push(...lines); },
+      logInfo: async () => ({ file: 'session-2026-12-20-20-51-00.log', dir: 'C:/logs', sessions: [{ name: 'session-2026-12-20-20-51-00.log', size: 48213 }, { name: 'session-2026-12-19-18-02-11.log', size: 1250000 }] }),
+      logOpen: async () => {},
+      logSave: async (name) => { window.__savedLog = name || 'current'; return { saved: 'C:/Users/me/Desktop/HearthLive-log.log' }; },
       pickMedia: async (kind) => kind === 'video' ? { name: 'test_alert.webm' } : kind === 'image' ? { name: 'test_pic.png' } : null, savePng: async () => true, exportData: async () => true, importData: async () => false
     };
     // Fake Twitch sockets
@@ -331,6 +335,22 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   await page.evaluate(() => App.tw.emit('chatGap', { from: Date.now() - 12 * 60000, to: Date.now() }));
   check(await page.locator('#dashChat .chatline.event:has-text("was disconnected for 12 min")').count() === 1, 'chat says when it was disconnected');
   await page.screenshot({ path: path.join(OUT, '37-chat-gap-notice.png') });
+
+  // Session log
+  await page.waitForTimeout(1300);
+  const logs = await page.evaluate(() => (window.__logs || []).map(l => `[${l.area}] ${l.text}`));
+  check(logs.some(l => /^\[app\] logged in as teststreamer/.test(l)), 'log: session start');
+  check(logs.some(l => /^\[chat\] twitch · nightowl: catJAM this song monkaS/.test(l)), 'log: chat messages');
+  check(logs.some(l => /^\[chat\] kick · KickFan: hello from kick/.test(l)), 'log: kick chat messages');
+  check(logs.some(l => /^\[event\] twitch · follow/.test(l)), 'log: events');
+  check(logs.some(l => /^\[twitch-chat\] chat was down 720s/.test(l)), 'log: chat gap');
+  await page.click('nav.side a[data-page="settings"]'); await page.waitForTimeout(400);
+  check(await page.locator('#logsCard [data-act="logSave"]').count() === 3, 'logs card with save buttons');
+  await page.click('#logsCard button.primary[data-act="logSave"]'); await page.waitForTimeout(200);
+  check(await page.evaluate(() => window.__savedLog) === 'current', 'save this session log');
+  await page.evaluate(() => document.getElementById('logsCard').scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: path.join(OUT, '38-logs.png') });
+  await page.click('nav.side a[data-page="dashboard"]'); await page.waitForTimeout(200);
 
   // Giveaways
   await page.click('nav.side a[data-page="giveaways"]'); await page.waitForTimeout(200);

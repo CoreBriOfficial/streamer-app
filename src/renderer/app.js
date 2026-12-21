@@ -168,8 +168,40 @@ const App = {
     }
   },
 
+  // ---------- Session log (Settings › Logs) ----------
+  logBuf: [],
+  log(area, text) {
+    if (!api.logLines) return;
+    this.logBuf.push({ area, text: String(text).slice(0, 2000), at: Date.now() });
+    if (!this.logTimer) this.logTimer = setTimeout(() => { this.logTimer = null; const b = this.logBuf; this.logBuf = []; try { api.logLines(b); } catch {} }, 1000);
+  },
+  startLogWatch() {
+    if (this.logWatching || !api.logLines) return;
+    this.logWatching = true;
+    window.addEventListener('online', () => this.log('network', 'internet connection is back'));
+    window.addEventListener('offline', () => this.log('network', 'internet connection lost'));
+    document.addEventListener('visibilitychange', () => this.log('app', document.hidden ? 'window hidden' : 'window shown'));
+    window.addEventListener('error', (e) => this.log('error', `${e.message} at ${(e.filename || '').split('/').pop()}:${e.lineno}`));
+    window.addEventListener('unhandledrejection', (e) => this.log('error', 'unhandled: ' + ((e.reason && (e.reason.stack || e.reason.message)) || e.reason)));
+    // If the app's page gets stuck, the 1-second tick arrives late. Log any freeze longer than 3 seconds.
+    let last = Date.now();
+    setInterval(() => { const now = Date.now(), late = now - last - 1000; last = now; if (late > 3000) this.log('app', `app was frozen or asleep for ${Math.round(late / 1000)}s`); }, 1000);
+    // Once a minute: a short health line, so a log shows exactly when things went quiet.
+    this.msgsThisMinute = 0;
+    setInterval(() => {
+      const tw = this.tw, k = this.kick;
+      const ago = tw && tw.chatLastData ? Math.round((Date.now() - tw.chatLastData) / 1000) + 's ago' : 'never';
+      const mem = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + ' MB' : '?';
+      this.log('health', `twitch chat ${tw ? tw.chatState : '-'} (last data ${ago}, socket ${tw && tw.chatWs ? tw.chatWs.readyState : 'none'}) · twitch events ${tw ? tw.esState : '-'} · kick ${k ? k.state : '-'} · ${this.msgsThisMinute} chat messages this minute · ${navigator.onLine ? 'online' : 'OFFLINE'} · ${document.hidden ? 'hidden' : 'visible'} · memory ${mem}`);
+      this.msgsThisMinute = 0;
+    }, 60000);
+  },
+
   startSession() {
     const tw = this.tw;
+    this.startLogWatch();
+    this.log('app', `logged in as ${tw.user ? tw.user.login : '?'} · Kick ${this.S.kick && this.S.kick.slug ? 'set to ' + this.S.kick.slug : 'not set'} · chat log ${this.S.settings.logChat === false ? 'off' : 'on'}`);
+    tw.on('log', (a, t) => this.log(a, t));
     tw.on('chat', (m) => this.onChat(m));
     tw.on('event', (e) => this.onEvent(e));
     tw.on('clear', (c) => api.emit('chat', { type: 'clear', ...c }));
@@ -178,14 +210,15 @@ const App = {
     // If chat was down for a while, say so in chat, so nobody thinks they saw everything.
     tw.on('chatGap', ({ from, to }) => {
       const mins = Math.round((to - from) / 60000);
+      this.log('twitch-chat', `chat was down ${Math.round((to - from) / 1000)}s (${new Date(from).toLocaleTimeString()} – ${new Date(to).toLocaleTimeString()})`);
       if (to - from < 20000) return;
       const t = (x) => new Date(x).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       this.systemLine(`Twitch chat was disconnected ${mins >= 1 ? 'for ' + mins + ' min ' : ''}(${t(from)} – ${t(to)}) and is back. Messages from that time aren't shown here.`);
     });
     tw.on('esState', () => this.renderStatus());
     tw.on('warning', (w) => { this.warning = w; this.call('onWarning'); });
-    tw.on('online', () => this.onOnline());
-    tw.on('offline', () => this.onOffline());
+    tw.on('online', () => { this.log('stream', 'stream went live'); this.onOnline(); });
+    tw.on('offline', () => { this.log('stream', 'stream went offline'); this.onOffline(); });
     tw.start();
     this.kick = new KickKit.KickClient(
       this.cfg.kickPusherKey,
@@ -196,7 +229,8 @@ const App = {
     this.kick.on('event', (e) => this.onEvent(e));
     this.kick.on('clear', (c) => api.emit('chat', { type: 'clear', ...c }));
     this.kick.on('state', () => { this.renderStatus(); this.call('onKick'); });
-    this.kick.on('warning', (w) => this.toast(w, true));
+    this.kick.on('warning', (w) => { this.log('kick-chat', 'warning: ' + w); this.toast(w, true); });
+    this.kick.on('log', (a, t) => this.log(a, t));
     if (this.S.kick && this.S.kick.chatroomId) this.kick.connect(this.S.kick);
     tw.refreshStream().catch(() => {});
     this.loadEmotes();
@@ -326,6 +360,8 @@ const App = {
 
   onChat(m) {
     this.withEmotes(m);
+    this.msgsThisMinute = (this.msgsThisMinute || 0) + 1;
+    this.logChatLine(m);
     this.chat.push(m); if (this.chat.length > 300) this.chat.shift();
     const st = this.S.stats.chatters; st[m.login] = (st[m.login] || 0) + 1;
     if (m.bits) this.onEvent({ kind: 'bits', user: m.name, amount: m.bits, fromChat: true });
@@ -338,10 +374,15 @@ const App = {
     if (reply) this.sayAsBot(reply);
   },
 
+  logChatLine(m, who) {
+    if (this.S.settings.logChat === false) return;
+    this.log('chat', `${m.platform === 'kick' ? 'kick' : 'twitch'} · ${m.name || m.login}${who ? ' (' + who + ')' : ''}: ${m.text}`);
+  },
   sayAsBot(text) {
-    if (!this.tw.say(text)) return;
+    if (!this.tw.say(text)) { this.log('twitch-chat', 'a bot reply could not be sent: chat not connected'); return; }
     const u = this.tw.user;
     const m = { kind: 'chat', id: 'self-' + uid(), login: u.login, name: u.name, color: '', badges: { broadcaster: '1' }, text, pieces: EmoteKit.apply([{ type: 'text', text }], this.emotes), isBot: true, self: true, isBroadcaster: true, isMod: true, time: Date.now() };
+    this.logChatLine(m, 'bot');
     this.chat.push(m);
     if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
     this.call('onChat', m);
@@ -350,9 +391,10 @@ const App = {
   sendChat(text) {
     text = String(text || '').trim();
     if (!text) return;
-    if (!this.tw.say(text)) return this.toast('Chat is not connected yet.', true);
+    if (!this.tw.say(text)) { this.log('twitch-chat', 'your message could not be sent: chat not connected'); return this.toast('Chat is not connected yet.', true); }
     const u = this.tw.user;
     const m = { kind: 'chat', id: 'self-' + uid(), login: u.login, name: u.name, color: '', badges: { broadcaster: '1' }, text, pieces: EmoteKit.apply([{ type: 'text', text }], this.emotes), self: true, isBroadcaster: true, isMod: true, time: Date.now() };
+    this.logChatLine(m, 'you');
     this.chat.push(m);
     if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
     this.call('onChat', m);
@@ -362,6 +404,7 @@ const App = {
 
   onEvent(ev) {
     ev.time = Date.now(); ev.id = uid();
+    this.log('event', `${ev.platform === 'kick' ? 'kick' : 'twitch'} · ${ev.kind} · ${ev.user || ''}${ev.amount ? ' · ' + ev.amount : ''}${ev.months ? ' · ' + ev.months + ' months' : ''}${ev.reward ? ' · ' + ev.reward : ''}`);
     this.events.unshift(ev); if (this.events.length > 200) this.events.pop();
     if (ev.kind === 'follow') this.session.followers++;
     if (ev.kind === 'sub' || ev.kind === 'resub') this.session.subs++;
@@ -379,6 +422,7 @@ const App = {
     this.call('onSystem', m);
   },
   reconnectAll(reason) {
+    this.log('app', 'reconnecting everything: ' + reason);
     if (this.tw) this.tw.reconnectNow(reason);
     if (this.kick && this.kick.reconnectNow) this.kick.reconnectNow();
   },

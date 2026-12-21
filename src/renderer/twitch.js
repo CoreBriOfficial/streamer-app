@@ -14,6 +14,8 @@
     on(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); return () => this.off(ev, fn); }
     off(ev, fn) { this.handlers[ev] = (this.handlers[ev] || []).filter(f => f !== fn); }
     emit(ev, ...a) { for (const f of this.handlers[ev] || []) { try { f(...a); } catch (e) { console.error(e); } } }
+    // Troubleshooting log: never includes login tokens.
+    log(area, text) { this.emit('log', area, text); }
   }
 
   class TwitchClient extends Emitter {
@@ -78,8 +80,9 @@
     async refresh() {
       if (!this.tok || !this.tok.refresh) return false;
       const r = await this.api.request({ url: 'https://id.twitch.tv/oauth2/token', method: 'POST', form: { client_id: this.clientId, grant_type: 'refresh_token', refresh_token: this.tok.refresh } });
-      if (!r.ok || !r.data || !r.data.access_token) return false;
+      if (!r.ok || !r.data || !r.data.access_token) { this.log('login', `renewing Twitch login failed (status ${r.status || 'no answer'})`); return false; }
       await this.saveToken(r.data);
+      this.log('login', `Twitch login renewed, good for ${Math.round((r.data.expires_in || 0) / 60)} min`);
       return true;
     }
 
@@ -174,12 +177,13 @@
       clearTimeout(this.esWatch);
     }
 
-    setChatState(s, detail) { this.chatState = s; this.emit('chatState', s, detail); }
-    setEsState(s, detail) { this.esState = s; this.emit('esState', s, detail); }
+    setChatState(s, detail) { if (s !== this.chatState || detail) this.log('twitch-chat', `state: ${s}${detail ? ' (' + detail + ')' : ''}`); this.chatState = s; this.emit('chatState', s, detail); }
+    setEsState(s, detail) { if (s !== this.esState || detail) this.log('twitch-events', `state: ${s}${detail ? ' (' + detail + ')' : ''}`); this.esState = s; this.emit('esState', s, detail); }
 
     // Forces a fresh chat and events connection, e.g. after the PC wakes from sleep or the internet comes back.
     reconnectNow(reason) {
       if (this.stopped || !this.user) return;
+      this.log('twitch-chat', 'reconnecting everything: ' + (reason || 'asked to'));
       this.chatRetry = 0; this.esRetry = 0;
       if (this.chatWs) this.chatLost(this.chatWs, reason || 'reconnect', 0);
       else this.connectChat();
@@ -193,6 +197,7 @@
       if (this.chatWs !== ws) return;
       this.chatWs = null;
       clearInterval(this.chatPing);
+      this.log('twitch-chat', `connection dropped: ${reason || 'unknown'} · last data from Twitch ${this.chatLastData ? Math.round((Date.now() - this.chatLastData) / 1000) + 's ago' : 'never'} · socket state ${ws.readyState}`);
       try { ws.onclose = null; ws.close(); } catch {}
       if (this.stopped) return this.setChatState('off');
       if (this.chatLiveSince) { this.chatDownSince = this.chatDownSince || this.chatLastData || Date.now(); this.chatLiveSince = 0; }
@@ -206,6 +211,7 @@
       if (this.stopped || !this.user) return;
       // A login that is about to run out would be turned away, so renew it before connecting.
       if (!refreshed && this.tok && this.tok.expiresAt && this.tok.expiresAt - Date.now() < 5 * 60000) {
+        this.log('login', `Twitch login ends in ${Math.round((this.tok.expiresAt - Date.now()) / 1000)}s, renewing before connecting chat`);
         await this.refresh().catch(() => false);
         return this.connectChat(true);
       }
@@ -213,6 +219,9 @@
       this.setChatState('connecting');
       const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
       this.chatWs = ws;
+      this.chatConnN = (this.chatConnN || 0) + 1;
+      const connN = this.chatConnN, opened = Date.now();
+      this.log('twitch-chat', `connecting (#${connN}, try ${this.chatRetry + 1})`);
       // Watchdog: a connection can die silently (Wi-Fi drop, sleep, router), leaving chat frozen with no error.
       // If Twitch has been quiet for a minute, ping it; no answer within 15 seconds means reconnect.
       const PING_AFTER = this.chatPingAfter || 60000, PONG_WAIT = this.chatPongWait || 15000;
@@ -221,15 +230,17 @@
       clearInterval(this.chatPing);
       this.chatPing = setInterval(() => {
         if (this.chatWs !== ws) return clearInterval(this.chatPing);
-        if (ws.readyState === 0 && Date.now() - this.chatLastData > PING_AFTER) return this.chatLost(ws, 'Twitch chat did not answer');
+        if (ws.readyState === 0 && Date.now() - this.chatLastData > PING_AFTER) { this.log('twitch-chat', `watchdog: still not open after ${Math.round((Date.now() - opened) / 1000)}s`); return this.chatLost(ws, 'Twitch chat did not answer'); }
         if (ws.readyState !== 1) return;
-        if (waitingSince && Date.now() - waitingSince > PONG_WAIT) return this.chatLost(ws, 'Twitch chat stopped answering');
+        if (waitingSince && Date.now() - waitingSince > PONG_WAIT) { this.log('twitch-chat', `watchdog: no PONG ${Math.round((Date.now() - waitingSince) / 1000)}s after our PING`); return this.chatLost(ws, 'Twitch chat stopped answering'); }
         if (!waitingSince && Date.now() - this.chatLastData > PING_AFTER) {
           waitingSince = Date.now();
+          this.log('twitch-chat', `quiet for ${Math.round((Date.now() - this.chatLastData) / 1000)}s, sending PING`);
           try { ws.send('PING :hearth'); } catch { this.chatLost(ws, 'Twitch chat connection broke'); }
         }
       }, this.chatCheckEvery || 5000);
       ws.onopen = () => {
+        this.log('twitch-chat', `socket open (#${connN}) after ${Date.now() - opened}ms, logging in`);
         ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
         ws.send('PASS oauth:' + this.tok.access);
         ws.send('NICK ' + this.user.login);
@@ -242,15 +253,16 @@
         for (const line of String(ev.data).split('\r\n')) {
           if (!line) continue;
           const p = IRC.parseLine(line);
-          if (p.command === 'PING') { ws.send('PONG :' + p.trailing); continue; }
-          if (p.command === 'PONG') continue;
-          if (p.command === '001') { this.chatRetry = 0; }
+          if (p.command === 'PING') { ws.send('PONG :' + p.trailing); this.log('twitch-chat', 'PING from Twitch, answered'); continue; }
+          if (p.command === 'PONG') { this.log('twitch-chat', 'PONG from Twitch'); continue; }
+          if (p.command === '001') { this.chatRetry = 0; this.log('twitch-chat', `logged in to chat (#${connN}) after ${Date.now() - opened}ms`); }
           if (p.command === 'JOIN' && this.user && p.prefix.split('!')[0] === this.user.login) {
             this.setChatState('connected');
             this.chatLiveSince = Date.now();
             if (this.chatDownSince) { this.emit('chatGap', { from: this.chatDownSince, to: Date.now() }); this.chatDownSince = 0; }
           }
-          if (p.command === 'RECONNECT') { this.chatLost(ws, 'Twitch asked to reconnect', 500); return; }
+          if (p.command === 'NOTICE') this.log('twitch-chat', `${p.command}: ${p.tags['msg-id'] || ''} ${p.trailing || ''}`.trim());
+          if (p.command === 'RECONNECT') { this.log('twitch-chat', 'Twitch sent RECONNECT (server maintenance)'); this.chatLost(ws, 'Twitch asked to reconnect', 500); return; }
           if (p.command === 'NOTICE' && /authentication failed|improperly formatted auth/i.test(p.trailing)) {
             this.chatLost(ws, 'Renewing your Twitch login', 60000);
             this.refresh().then(ok => {
@@ -265,11 +277,11 @@
           if (ev2) { this.emit('event', ev2); continue; }
           if (p.command === 'CLEARMSG') this.emit('clear', { id: p.tags['target-msg-id'] });
           if (p.command === 'CLEARCHAT') this.emit('clear', { login: p.trailing || null });
-          } catch (e) { console.error('chat line failed', e, line); } // one bad message must never stop the rest
+          } catch (e) { console.error('chat line failed', e, line); this.log('error', 'a chat message could not be shown: ' + (e && e.message) + ' · ' + line.slice(0, 300)); } // one bad message must never stop the rest
         }
       };
-      ws.onclose = () => this.chatLost(ws, 'Chat connection closed');
-      ws.onerror = () => {};
+      ws.onclose = (ev) => this.chatLost(ws, `closed by ${ev && ev.wasClean ? 'Twitch' : 'the network'} (code ${ev ? ev.code : '?'}${ev && ev.reason ? ', ' + ev.reason : ''})`);
+      ws.onerror = () => this.log('twitch-chat', `socket error (#${connN})`);
     }
 
     say(text) {
@@ -289,12 +301,14 @@
       this.esWs = ws;
       let keepalive = 30;
       // Twitch sends something at least every `keepalive` seconds. Silence means the connection died quietly.
-      const watch = () => { clearTimeout(this.esWatch); this.esWatch = setTimeout(() => this.esLost(ws), (keepalive + 10) * 1000); };
+      const watch = () => { clearTimeout(this.esWatch); this.esWatch = setTimeout(() => { this.log('twitch-events', `watchdog: nothing for ${keepalive + 10}s`); this.esLost(ws); }, (keepalive + 10) * 1000); };
       watch();
       ws.onmessage = async (ev) => {
         watch();
         let m; try { m = JSON.parse(ev.data); } catch { return; }
         const type = m.metadata && m.metadata.message_type;
+        if (type !== 'session_keepalive' && type !== 'notification') this.log('twitch-events', type + (m.payload && m.payload.session ? ` (keepalive ${m.payload.session.keepalive_timeout_seconds}s)` : ''));
+        if (type === 'notification') this.log('twitch-events', 'event: ' + ((m.metadata && m.metadata.subscription_type) || '?'));
         if (type === 'session_welcome') {
           keepalive = m.payload.session.keepalive_timeout_seconds || 30;
           this.esRetry = 0;
@@ -309,12 +323,13 @@
           this.emit('warning', 'Twitch stopped sending ' + m.payload.subscription.type + ' events (' + m.payload.subscription.status + ').');
         }
       };
-      ws.onclose = () => this.esLost(ws);
-      ws.onerror = () => {};
+      ws.onclose = (ev) => { this.log('twitch-events', `closed (code ${ev ? ev.code : '?'}${ev && ev.reason ? ', ' + ev.reason : ''})`); this.esLost(ws); };
+      ws.onerror = () => this.log('twitch-events', 'socket error');
     }
 
     esLost(ws) {
       if (this.esWs !== ws) return;
+      this.log('twitch-events', 'connection dropped, reconnecting');
       this.esWs = null;
       clearTimeout(this.esWatch);
       try { ws.onclose = null; ws.close(); } catch {}
@@ -343,7 +358,8 @@
           failed.push(type + ': ' + e.message);
         }
       }
-      if (failed.length) this.emit('warning', 'Some live events are not available: ' + failed.join('; '));
+      this.log('twitch-events', `subscribed to ${subs.length - failed.length} of ${subs.length} event types`);
+      if (failed.length) { this.log('twitch-events', 'not available: ' + failed.join('; ')); this.emit('warning', 'Some live events are not available: ' + failed.join('; ')); }
     }
 
     handleNotification(type, e) {

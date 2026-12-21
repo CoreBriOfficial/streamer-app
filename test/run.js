@@ -297,6 +297,8 @@ test('Twitch chat notices a silent drop and reconnects', async () => {
   const gaps = [], chats = [];
   tw.on('chatGap', g => gaps.push(g));
   tw.on('chat', c => chats.push(c.text));
+  const logs = [];
+  tw.on('log', (a, t) => logs.push(a + ': ' + t));
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   try {
     tw.stopped = false; tw.connectChat();
@@ -310,6 +312,10 @@ test('Twitch chat notices a silent drop and reconnects', async () => {
     assert(sockets.length >= 2, 'opened a new connection after the silent drop');
     assert.strictEqual(tw.chatState, 'connected', 'back to connected');
     assert.strictEqual(gaps.length, 1, 'tells the app chat was down');
+    assert(logs.some(l => /watchdog: no PONG/.test(l)), 'the log says the watchdog fired');
+    assert(logs.some(l => /connection dropped: Twitch chat stopped answering/.test(l)), 'the log says why chat dropped');
+    assert(logs.some(l => /logged in to chat|state: connected/.test(l)), 'the log shows the reconnect');
+    assert(!logs.some(l => /oauth:|access_token|\ba\b.*refresh/.test(l)), 'no login tokens in the log');
     const live = sockets[sockets.length - 1];
     live.onmessage({ data: '@display-name=Amy;id=x1 :amy!amy@amy.tmi.twitch.tv PRIVMSG #teststreamer :hello again' });
     assert.deepStrictEqual(chats, ['hello again'], 'messages flow on the new connection');
@@ -345,6 +351,22 @@ test('Kick chat notices a silent drop and reconnects', async () => {
   } finally { k.disconnect(); sockets.forEach(w => clearInterval(w.pinger)); }
 });
 
+test('session log files', () => {
+  const { createLogger } = require('../src/main/logger');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-log-'));
+  for (let i = 0; i < 32; i++) fs.writeFileSync(path.join(dir, `session-2026-01-${String(i).padStart(2, '0')}-10-00-00.log`), 'old');
+  const lg = createLogger(dir);
+  lg.write('twitch-chat', 'connecting (#1)');
+  lg.writeMany([{ area: 'chat', text: 'twitch · amy: hi\nthere', at: Date.UTC(2026, 11, 20, 1, 2, 3) }, null, { nope: 1 }]);
+  lg.flush();
+  const text = fs.readFileSync(lg.file, 'utf8');
+  assert(/\[twitch-chat\] connecting \(#1\)/.test(text));
+  assert(/\[chat\] twitch · amy: hi ⏎ there/.test(text), 'one line per entry');
+  assert.strictEqual(text.trim().split('\n').length, 2);
+  assert.strictEqual(lg.list().length, 30, 'keeps the newest 30 sessions');
+  assert.strictEqual(lg.list()[0].name, path.basename(lg.file));
+});
+
 test('giveaway entries, rules and winner picks', () => {
   const g = { keyword: '!enter', who: 'everyone', open: true, round: 1, removeWinners: true, entries: [], winners: [] };
   const m = (login, text, extra = {}) => ({ kind: 'chat', login, name: login, text, platform: 'twitch', ...extra });
@@ -376,7 +398,7 @@ test('giveaway entries, rules and winner picks', () => {
 (async () => {
   for (const [name, fn] of tests.filter(([n]) => !process.env.ONLY || n.includes(process.env.ONLY))) {
     try { await fn(); passed++; console.log('  ok  ' + name); }
-    catch (e) { console.log('  FAIL ' + name + '\n       ' + (e.stack || e).split('\n').slice(0, 3).join('\n       ')); process.exitCode = 1; }
+    catch (e) { console.log('  FAIL ' + name + '\n       ' + (e.stack || e).split('\n').slice(0, 12).join('\n       ')); process.exitCode = 1; }
   }
   console.log(`\n${passed}/${tests.length} passed`);
 })();

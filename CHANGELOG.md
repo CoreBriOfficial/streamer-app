@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-beta.10
+
+### Added
+- Session logs in Settings › Logs & troubleshooting: every session records when Twitch chat, Twitch events and Kick chat connect, drop, time out and reconnect, and why.
+- Logs also record chat messages, alerts and events, the stream going live or offline, internet drops, the PC sleeping and waking, and app errors.
+- A health line every minute in the log with the connection state and how many chat messages arrived.
+- Save this session's log, save an earlier session, or open the logs folder.
+- Option to leave chat messages out of the log.
+
 ## 0.1.0-beta.9
 
 ### Added

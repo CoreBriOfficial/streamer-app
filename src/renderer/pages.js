@@ -1042,6 +1042,14 @@ App.pages.giveaways = {
 };
 
 Object.assign(App.actions, {
+  async logSave(el) {
+    if (!api.logSave) return;
+    const r = await api.logSave(el.dataset.name);
+    if (!r) return;
+    if (r.error) return this.toast(r.error, true);
+    this.toast('Log saved. Send that file to get help.');
+  },
+  logOpen() { if (api.logOpen) api.logOpen(); },
   async reloadEmotes() { await this.loadEmotes(); this.toast('Emotes reloaded.'); },
   async gaOpen() {
     const g = App.S.giveaway, kw = String(g.keyword || '').trim();
@@ -1115,6 +1123,12 @@ App.pages.settings = {
         <div class="item"><div class="grow">Version ${esc(App.cfg.version)}</div><button class="btn fill sm" data-act="checkUpdate">Check for updates</button></div></section>
       <section class="card"><h2>Backup & help</h2><div class="btns"><button class="btn fill" data-act="exportData">Export settings</button><button class="btn fill" data-act="importData">Import settings</button></div>
         <div class="muted">Exports never include your Twitch login.</div></section>
+      <section class="card" id="logsCard"><h2>Logs &amp; troubleshooting</h2>
+        <div class="muted" style="margin-bottom:8px">Hearth Live keeps a log of each session: when chat connects, drops, times out and reconnects, alerts and events, and chat itself. If something goes wrong, save the log and send it to us.</div>
+        <div class="btns"><button class="btn primary" data-act="logSave">Save this session's log</button><button class="btn fill" data-act="logOpen">Open logs folder</button></div>
+        ${chk('settings.logChat', S.settings.logChat !== false, 'Include chat messages in the log')}
+        <div id="logList" class="list"></div>
+        <div class="muted">Logs stay on your PC. The newest 30 sessions are kept. They never include your Twitch login.</div></section>
     </div><div class="col grow1">
       <section class="card"><h2>OBS overlays</h2>
         <div class="g2" style="align-items:end"><label class="f">Overlay port<input class="i" type="number" min="1024" max="65535" id="portIn" value="${S.settings.overlayPort}"></label><button class="btn fill" data-act="applyPort">Apply</button></div>
@@ -1145,7 +1159,15 @@ App.pages.settings = {
         <div class="muted" style="margin:6px 0">Open kick.com/api/v2/channels/YOURNAME in your browser and find <code>"chatroom":{"id":</code> and the top-level <code>"id"</code>.</div>
         <div class="g3"><input class="i" id="kickRoom" placeholder="Chatroom ID" inputmode="numeric"><input class="i" id="kickChan" placeholder="Channel ID" inputmode="numeric"><button class="btn" data-act="kickManual">Use these</button></div></details></div>`;
   },
-  onKick() { const el = $('#kickBox'); if (el) el.innerHTML = this.kickHtml(); }
+  onKick() { const el = $('#kickBox'); if (el) el.innerHTML = this.kickHtml(); },
+  async mount() {
+    const el = document.getElementById('logList');
+    if (!el || !api.logInfo) return;
+    const info = await api.logInfo().catch(() => null);
+    if (!info || !info.sessions || !info.sessions.length) return;
+    const when = (n) => { const m = n.match(/session-(\d{4})-(\d\d)-(\d\d)-(\d\d)-(\d\d)/); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : n; };
+    el.innerHTML = '<h3 class="small" style="margin:12px 0 4px">Recent sessions</h3>' + info.sessions.slice(0, 6).map((x, i) => `<div class="item"><div class="grow"><b>${esc(when(x.name))}</b>${i === 0 ? ' <span class="muted">· this session</span>' : ''}<div class="muted">${x.size > 1048576 ? (x.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(x.size / 1024)) + ' KB'}</div></div><button class="btn sm fill" data-act="logSave" data-name="${esc(x.name)}">Save</button></div>`).join('');
+  }
 };
 Object.assign(App.actions, {
   async theme(el) { await App.save('appearance', { theme: el.dataset.t, custom: null }); App.applyTheme(); App.rerender(); },
