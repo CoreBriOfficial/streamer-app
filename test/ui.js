@@ -54,6 +54,7 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
         if (u.hostname === '7tv.io' && p.startsWith('/v3/users/twitch/')) return ok({ emote_set: { emotes: [{ id: 'e1', name: 'catJAM', data: { host: { url: '//cdn.7tv.app/emote/e1', files: [{ name: '1x.webp' }] } } }] } });
         if (u.hostname === 'api.betterttv.net' && p.includes('/users/twitch/')) return ok({ channelEmotes: [{ id: 'b1', code: 'monkaS' }], sharedEmotes: [] });
         if (u.hostname === '7tv.io' || u.hostname === 'api.betterttv.net' || u.hostname === 'api.frankerfacez.com') return { ok: false, status: 404 };
+        if (p.endsWith('/chat/chatters')) return ok({ data: [{ user_login: 'lurkerlou', user_name: 'LurkerLou' }, { user_login: 'nightowl', user_name: 'nightowl' }, { user_login: 'pixelpal', user_name: 'pixelpal' }, { user_login: 'teststreamer', user_name: 'TestStreamer' }, { user_login: 'nightbot', user_name: 'Nightbot' }], pagination: {} });
         if (p.endsWith('/validate')) return ok({ login: 'teststreamer' });
         if (p === '/helix/users') return ok({ data: [user] });
         if (p === '/helix/streams') return ok({ data: [{ started_at: new Date(Date.now() - 5400e3).toISOString(), viewer_count: 42, title: 'Card pack night!', game_name: 'Just Chatting', thumbnail_url: 'https://x/{width}x{height}.jpg' }] });
@@ -294,6 +295,9 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   await page.screenshot({ path: path.join(OUT, "35-labels.png") });
   await page.evaluate(() => { document.getElementById('main').scrollTop = 460; });
   await page.screenshot({ path: path.join(OUT, '36-labels-options.png') });
+  await page.click('[data-act="lbAdd"]'); await page.waitForTimeout(300);
+  await page.selectOption('[data-bind="labels.4.type"]', 'top-points'); await page.waitForTimeout(800);
+  check(/^1\. \S+ \([\d,]+\)$/.test(await page.frameLocator('#lbFrame').locator('#l').innerText()), 'Hearth Points leaderboard label');
   await page.click('[data-act="widgetTab"][data-t="alerts"]'); await page.waitForTimeout(300);
   await page.click('[data-act="wPreview"][data-k="alerts"]'); await page.waitForTimeout(300);
   await page.click('[data-act="alertTest"][data-k="raid"]');
@@ -350,6 +354,37 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   check(await page.evaluate(() => window.__savedLog) === 'current', 'save this session log');
   await page.evaluate(() => document.getElementById('logsCard').scrollIntoView({ block: 'center' }));
   await page.screenshot({ path: path.join(OUT, '38-logs.png') });
+  await page.click('nav.side a[data-page="dashboard"]'); await page.waitForTimeout(200);
+
+  // Hearth Points
+  await page.evaluate(() => {
+    const mk = (login, text, platform = 'twitch', extra = {}) => App.onChat({ kind: 'chat', id: 'p' + login + platform + Math.random(), login, name: login, color: '#9ad', badges: {}, text, pieces: [{ type: 'text', text }], platform, time: Date.now(), ...extra });
+    mk('nightowl', 'gg that was sick', 'twitch', { isSub: true }); mk('KickFan', 'hello from kick again', 'kick'); mk('kickregular', 'lol', 'kick');
+    App.pointsLast = 0; return App.pointsTick();
+  });
+  await page.waitForTimeout(300);
+  const pts = await page.evaluate(() => App.S.points.users);
+  check(pts['twitch:lurkerlou'] && pts['twitch:lurkerlou'].p === 10, 'Twitch lurker earned from the viewer list');
+  check(pts['twitch:nightowl'] && pts['twitch:nightowl'].p > 15, 'Twitch chatter earned more (sub bonus too)');
+  check(pts['kick:kickfan'] && pts['kick:kickfan'].m === 5 && !pts['kick:kick:kickfan'], 'Kick chatter earned (one record per viewer)');
+  check(!pts['twitch:teststreamer'] && !pts['twitch:nightbot'], 'streamer and bots earn nothing');
+  await page.evaluate(() => { for (let i = 0; i < 6; i++) { App.pointsLast = 0; App.pointsActive.set('kick:kickfan', { platform: 'kick', login: 'kickfan', name: 'KickFan' }); App.pointsTick(); } });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => App.onChat({ kind: 'chat', id: 'pts-cmd', login: 'nightowl', name: 'nightowl', color: '#9ad', badges: {}, text: '!points', pieces: [{ type: 'text', text: '!points' }], platform: 'twitch', time: Date.now() }));
+  await page.waitForTimeout(200);
+  check(await page.evaluate(() => App.chat.some(m => m.self && /@nightowl you have \d+ Hearth Points \(#\d\)/.test(m.text))), 'bot answers !points in Twitch chat');
+  await page.evaluate(() => { App.S.points.users['kick:kickfan'].p = 900; App.onChat({ kind: 'chat', id: 'pts-pack', login: 'kickfan', name: 'KickFan', color: '#9ad', badges: {}, text: '!pack', pieces: [{ type: 'text', text: '!pack' }], platform: 'kick', time: Date.now() }); });
+  await page.waitForTimeout(200);
+  check(await page.evaluate(() => App.S.points.users['kick:kickfan'].p === 400 && !!App.S.packs.collections['kick:kickfan']), 'Kick viewer bought a card pack with points');
+  check(await page.evaluate(() => App.chat.some(m => m.kind === 'event' && /Kick · @KickFan redeemed Open a card pack/.test(m.text))), 'Kick reply shows in the app chat');
+  await page.click('nav.side a[data-page="pro-points"]'); await page.waitForTimeout(400);
+  check(await page.locator('#ptsList tr:has-text("KickFan")').count() === 1, 'viewers list');
+  await page.screenshot({ path: path.join(OUT, '40-hearth-points.png') });
+  await page.evaluate(() => { document.getElementById('main').scrollTop = 99999; });
+  await page.screenshot({ path: path.join(OUT, '41-hearth-points-viewers.png') });
+  await page.fill('#ptsSearch', 'lurk'); await page.waitForTimeout(150);
+  check(await page.locator('#ptsList tbody tr').count() === 1, 'search viewers');
+  await page.fill('#ptsSearch', ''); 
   await page.click('nav.side a[data-page="dashboard"]'); await page.waitForTimeout(200);
 
   // Giveaways

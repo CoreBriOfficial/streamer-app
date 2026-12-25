@@ -58,7 +58,11 @@ async function startOverlayServer(waitInBackground) {
     overlayDir: path.join(__dirname, '..', 'overlays'),
     mediaDir: mediaDir(),
     getConfig: (name) => {
-      if (name === 'labels') { const d = store.get('labelData') || {}; return { labels: store.get('labels'), log: d.log, totals: d.totals, streamStart: d.streamStart || 0, appStart: APP_START }; }
+      if (name === 'labels') {
+        const d = store.get('labelData') || {};
+        const pointsTop = Object.values((store.get('points') || {}).users || {}).filter(u => u.p > 0).sort((a, b) => b.p - a.p).slice(0, 30).map(u => ({ n: u.n, p: u.p, pl: u.pl }));
+        return { labels: store.get('labels'), log: d.log, totals: d.totals, streamStart: d.streamStart || 0, appStart: APP_START, pointsTop, pointsName: (store.get('points') || {}).name || 'Hearth Points' };
+      }
       if (name === 'events') return { widgets: store.get('eventWidgets'), recent: store.get('recentEvents') };
       if (name === 'chat') return { ...store.get('chatOverlay'), kickOn: !!store.get('kick.slug') };
       if (name === 'alerts') return { ...store.get('alerts'), masterVolume: store.get('settings.masterVolume') };

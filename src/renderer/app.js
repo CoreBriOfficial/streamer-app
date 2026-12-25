@@ -63,6 +63,7 @@ const App = {
   chat: [], events: [], queue: [], session: { followers: 0, subs: 0, bits: 0, redeems: 0, since: Date.now() },
   overlay: {}, update: null, pages: {}, actions: {}, timers: [], loginCancelled: false,
   emotes: new Map(), emoteCounts: null,
+  pointsActive: new Map(), pointsCooldowns: new Map(), pointsLast: Date.now(), pointsNoScope: false,
 
   // ---------- storage ----------
   async save(key, value) {
@@ -261,6 +262,7 @@ const App = {
     if (this.S.kick && this.S.kick.chatroomId) this.kick.connect(this.S.kick);
     tw.refreshStream().catch(() => {});
     this.loadEmotes();
+    this.timers.push(setInterval(() => this.pointsTick(), 30000));
     this.timers.push(setInterval(() => this.loadEmotes(), 15 * 60000));
     this.timers.push(setInterval(() => tw.refreshStream().catch(() => {}), 60000));
     this.timers.push(setInterval(() => this.runTimers(), 30000));
@@ -271,7 +273,7 @@ const App = {
   },
 
   // ---------- layout ----------
-  PRO_NAV: [['pro-widgets', 'Widgets'], ['pro-chat', 'Chat overlay'], ['pro-appearance', 'Appearance']],
+  PRO_NAV: [['pro-points', 'Hearth Points'], ['pro-widgets', 'Widgets'], ['pro-chat', 'Chat overlay'], ['pro-appearance', 'Appearance']],
   isPro() { return !!(this.cfg && this.cfg.betaUnlocksPro) || !!(this.S && this.S.license && this.S.license.active); },
   NAV: [['dashboard', 'Dashboard'], ['live', 'Live'], ['commands', 'Commands'], ['chatoverlay', 'Chat overlay'], ['points', 'Channel points'], ['giveaways', 'Giveaways'], ['widgets', 'Widgets'], ['discord', 'Discord'], ['schedule', 'Schedule'], ['settings', 'Settings']],
 
@@ -397,6 +399,7 @@ const App = {
     this.call('onChat', m);
     const entry = GiveawayKit.handle(this.S.giveaway, m);
     if (entry) { this.save('giveaway', this.S.giveaway); this.call('onEntry', entry); }
+    this.pointsOnChat(m);
     if (m.platform === 'kick') return; // replying on Kick isn't supported yet
     const reply = this.bot.handle(m);
     if (reply) this.sayAsBot(reply);
@@ -441,11 +444,12 @@ const App = {
     if (ev.kind === 'redeem') { this.session.redeems++; this.handleRedeem(ev); }
     else this.fireAlert(ev);
     this.recordRecent(ev);
+    this.pointsOnEvent(ev);
     this.call('onEvent', ev);
   },
 
-  systemLine(text) {
-    const m = { kind: 'event', id: 'sys' + Date.now(), text: '⚠ ' + text, time: Date.now() };
+  systemLine(text, icon = '⚠') {
+    const m = { kind: 'event', id: 'sys' + Date.now(), text: (icon ? icon + ' ' : '') + text, time: Date.now() };
     this.chat.push(m); if (this.chat.length > 300) this.chat.shift();
     this.call('onSystem', m);
   },
@@ -453,6 +457,64 @@ const App = {
     this.log('app', 'reconnecting everything: ' + reason);
     if (this.tw) this.tw.reconnectNow(reason);
     if (this.kick && this.kick.reconnectNow) this.kick.reconnectNow();
+  },
+
+  // ---------- Hearth Points ----------
+  pointsOn() { const P = this.S.points; return this.isPro() && P && P.enabled !== false; },
+  pointsSaved() {
+    this.save('points.users', this.S.points.users);
+    const top = PointsKit.board(this.S.points, 30).map(u => ({ n: u.n, p: u.p, pl: u.pl }));
+    api.emit('labels', { type: 'points', top });
+    this.call('onPoints');
+  },
+  pointsOnChat(m) {
+    if (!this.pointsOn() || m.self || m.kind === 'event' || !m.login) return;
+    const P = this.S.points, plat = m.platform === 'kick' ? 'kick' : 'twitch';
+    if (PointsKit.ignored(P, m.login) || (this.tw.user && m.login === this.tw.user.login && plat === 'twitch')) {
+      if (!m.text || !m.text.startsWith('!')) return;
+    } else {
+      this.pointsActive.set(PointsKit.keyOf(plat, m.login), { platform: plat, login: m.login, name: m.name });
+      const u = P.users && P.users[PointsKit.keyOf(plat, m.login)];
+      if (u) { u.sub = !!m.isSub; u.n = m.name || u.n; }
+    }
+    const r = PointsKit.command(P, m, this.pointsCooldowns);
+    if (!r) return;
+    this.pointsSaved();
+    if (r.reply) {
+      if (plat === 'twitch') this.sayAsBot(r.reply);
+      else { this.log('points', 'kick reply (not posted, Kick replies come later): ' + r.reply); this.systemLine('Kick · ' + r.reply, '✦'); }
+    }
+    if (r.action) this.runPointsReward(r.action);
+  },
+  runPointsReward(a) {
+    const r = a.reward;
+    this.log('points', `${a.platform} · ${a.user} redeemed ${r.name} (${r.cost})`);
+    if (r.action === 'pack') this.openPackFor(a.user, a.platform === 'kick' ? 'kick:' + String(a.login).replace(/^kick:/, '') : a.login);
+    else {
+      const src = this.alertSource(a.platform);
+      api.emit('alerts', { kind: 'redeem', platform: a.platform, text: fill(r.text || '{user} redeemed {reward}', { user: a.user, reward: r.name, input: a.input }), sub: a.input || '', duration: 5, volume: 0.8, sound: r.sound || '', image: '', video: '', style: src.style || this.S.alerts.style });
+    }
+    this.recordRecent({ kind: 'redeem', user: a.user, reward: r.name, platform: a.platform, time: Date.now() });
+  },
+  pointsOnEvent(ev) {
+    if (!this.pointsOn()) return;
+    if (PointsKit.onEvent(this.S.points, ev)) this.pointsSaved();
+  },
+  async pointsTick() {
+    if (!this.pointsOn() || !this.tw.user) return;
+    const P = this.S.points, every = Math.max(1, Number(P.every) || 5) * 60000;
+    if (Date.now() - this.pointsLast < every) return;
+    this.pointsLast = Date.now();
+    const active = this.pointsActive; this.pointsActive = new Map();
+    if (P.onlyLive !== false && !this.tw.stream.live) return;
+    let viewers = null;
+    if (this.tw.hasScope('moderator:read:chatters')) {
+      try { viewers = await this.tw.getChatters(); this.pointsNoScope = false; }
+      catch (e) { if (e.status === 401 || e.status === 403) this.pointsNoScope = true; this.log('points', 'could not get the Twitch viewer list: ' + e.message); }
+    } else this.pointsNoScope = true;
+    const r = PointsKit.tick(P, { viewers, active, broadcaster: this.tw.user.login });
+    this.log('points', `paid ${r.twitch} Twitch viewer${r.twitch === 1 ? '' : 's'}${viewers ? '' : ' (chatters only, no viewer list)'} and ${r.kick} Kick chatter${r.kick === 1 ? '' : 's'}`);
+    this.pointsSaved();
   },
 
   // "This stream" labels count from when the stream went live.

@@ -15,6 +15,7 @@ const GA = require('../src/renderer/giveaway');
 const EK = require('../src/renderer/emotes');
 const EV = require('../src/overlays/events-kit');
 const LB = require('../src/overlays/labels-kit');
+const PK = require('../src/renderer/points');
 
 let passed = 0;
 const tests = [];
@@ -459,6 +460,49 @@ test('settings survive locked files and broken saves', () => {
   assert.strictEqual(rescued.get('settings.overlayPort'), 18555, 'loaded from backup');
   assert(/recovered from backup/.test(rescued.loadStatus), rescued.loadStatus);
   assert.deepStrictEqual(rescued.get('secrets'), { twitchToken: { v: 'x' } }, 'login kept');
+});
+
+test('Hearth Points: earning on Twitch and Kick, commands and rewards', () => {
+  const st = { rewards: [{ id: 'r1', name: 'Card pack', command: '!pack', cost: 100, cooldown: 30, action: 'pack' }], users: {} };
+  const active = new Map([
+    [PK.keyOf('twitch', 'amy'), { platform: 'twitch', login: 'amy', name: 'Amy' }],
+    [PK.keyOf('kick', 'kfan'), { platform: 'kick', login: 'kfan', name: 'KFan' }],
+    [PK.keyOf('kick', 'botrix'), { platform: 'kick', login: 'botrix', name: 'BotRix' }]
+  ]);
+  const viewers = [{ login: 'amy', name: 'Amy' }, { login: 'lurker', name: 'Lurker' }, { login: 'me', name: 'Me' }, { login: 'nightbot', name: 'Nightbot' }];
+  const r = PK.tick(st, { viewers, active, broadcaster: 'me' });
+  assert.deepStrictEqual(r, { twitch: 2, kick: 1 });
+  assert.strictEqual(st.users['twitch:amy'].p, 15, 'watching 10 + chatted 5');
+  assert.strictEqual(st.users['twitch:lurker'].p, 10, 'lurkers earn for being in chat');
+  assert.strictEqual(st.users['kick:kfan'].p, 10, 'Kick earns by chatting');
+  assert(!st.users['twitch:me'] && !st.users['twitch:nightbot'] && !st.users['kick:botrix'], 'no points for the streamer or bots');
+  assert.strictEqual(st.users['twitch:lurker'].m, 5, 'watch minutes');
+  // no Twitch viewer list (permission missing): chatters still earn
+  PK.tick(st, { viewers: null, active: new Map([[PK.keyOf('twitch', 'amy'), { platform: 'twitch', login: 'amy', name: 'Amy' }]]), broadcaster: 'me' });
+  assert.strictEqual(st.users['twitch:amy'].p, 30);
+  // subs earn more
+  st.users['twitch:lurker'].sub = true;
+  PK.tick(st, { viewers: [{ login: 'lurker', name: 'Lurker' }], active: new Map(), broadcaster: 'me' });
+  assert.strictEqual(st.users['twitch:lurker'].p, 25, '10 x 1.5');
+  // event bonuses
+  assert.strictEqual(PK.onEvent(st, { kind: 'gift', user: 'KFan', platform: 'kick', amount: 2 }), 500);
+  assert.strictEqual(PK.onEvent(st, { kind: 'bits', user: 'Amy', amount: 250 }), 200);
+  assert.strictEqual(PK.onEvent(st, { kind: 'follow', user: 'X', test: true }), 0, 'test alerts never pay');
+  // commands
+  const cd = new Map();
+  const say = (login, text, extra = {}) => PK.command(st, { login, name: login, text, platform: 'twitch', ...extra }, cd, 1000000);
+  assert.match(say('amy', '!points').reply, /@amy you have 230 Hearth Points \(#2\)/);
+  assert.match(say('amy', '!top').reply, /^Top Hearth Points: 1\. KFan \(510\) · 2\. Amy \(230\)/);
+  assert.match(say('lurker', '!pack').reply, /costs 100 .* You have 25, so you need 75 more/);
+  const ok = say('amy', '!pack');
+  assert.strictEqual(ok.action.reward.id, 'r1');
+  assert.strictEqual(st.users['twitch:amy'].p, 130);
+  assert.match(say('amy', '!pack').reply, /can be used again in 30s/, 'cooldown');
+  assert.strictEqual(say('amy', '!addpoints @lurker 500'), null, 'only mods can add points');
+  assert.match(say('modguy', '!addpoints @lurker 500', { isMod: true }).reply, /lurker now has 525/i);
+  assert.match(PK.command(st, { login: 'kfan', name: 'KFan', text: '!points', platform: 'kick' }, cd).reply, /510/, 'Kick balance is separate');
+  assert.strictEqual(PK.keyOf('kick', 'kick:KFan'), 'kick:kfan', 'Kick logins with a kick: tag are the same viewer');
+  assert.strictEqual(say('amy', 'hello'), null);
 });
 
 test('giveaway entries, rules and winner picks', () => {

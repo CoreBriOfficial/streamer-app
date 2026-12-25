@@ -11,7 +11,15 @@
 - The Twitch login is saved to disk right away when it renews.
 
 ### Added
-- The session log now records login checks and renewals, settings saves, and the OBS overlay server starting.
+- Hearth Points (Pro): one loyalty currency for Twitch and Kick, in Pro › Hearth Points.
+- Twitch viewers earn points for being in chat, lurkers included, plus a bonus for chatting. Kick viewers earn by chatting.
+- Bonus points for follows, subs, gifted subs, bits and raids, and a multiplier for subscribers.
+- Points rewards viewers buy from chat on Twitch or Kick: open a card pack or show an alert, each with a cost and cooldown.
+- Chat commands: !points, !top, and !addpoints / !removepoints for mods.
+- Viewers list with search, Twitch and Kick filters, watch time, and buttons to give or take points.
+- Hearth Points leaderboard labels for OBS (Widgets › Labels).
+- Points redeems show up in Recent events widgets.
+- The session log now records login checks and renewals, settings saves, the OBS overlay server starting, and points payouts.
 
 ## 0.1.0-beta.10
 

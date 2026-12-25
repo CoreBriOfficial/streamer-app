@@ -21,7 +21,8 @@
     'count-gifted': { group: 'count', name: 'Gifted subs count', kinds: ['gift'], count: 'sum', tpl: '{count}' },
     'count-bits': { group: 'count', name: 'Bits total', kinds: ['bits'], count: 'sum', tpl: '{count}' },
     'count-raids': { group: 'count', name: 'Raids count', kinds: ['raid'], count: 'n', tpl: '{count}' },
-    'count-redeems': { group: 'count', name: 'Redeems count', kinds: ['redeem'], count: 'n', tpl: '{count}' }
+    'count-redeems': { group: 'count', name: 'Redeems count', kinds: ['redeem'], count: 'n', tpl: '{count}' },
+    'top-points': { group: 'points', name: 'Hearth Points leaderboard spot', kinds: [], tpl: '{rank}. {name} ({amount})' }
   };
   const PERIODS = [['stream', 'This stream'], ['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['all', 'All time']];
   const DEFAULT = {
@@ -77,7 +78,7 @@
   }
 
   function fill(tpl, v) {
-    return String(tpl).replace(/\{(name|amount|count|reward)\}/g, (_, k) => (v[k] ?? ''));
+    return String(tpl).replace(/\{(name|amount|count|reward|rank)\}/g, (_, k) => (v[k] ?? ''));
   }
 
   // Returns the label's text, or the empty text when there's nothing to show yet.
@@ -89,6 +90,14 @@
     const done = (v) => ({ text: fill(tpl, v), empty: false });
     const none = { text: l.emptyText, empty: true };
     const log = (data && data.log) || [];
+
+    if (T.group === 'points') {
+      const list = ((data && data.pointsTop) || []).filter(u => plat(u.pl || 'twitch'));
+      const r = Math.max(1, Math.min(30, Number(l.rank) || 1));
+      const u = list[r - 1];
+      if (!u) return none;
+      return done({ name: u.n, amount: Number(u.p).toLocaleString('en-US'), count: Number(u.p).toLocaleString('en-US'), rank: r });
+    }
 
     if (T.group === 'latest') {
       const e = log.find(x => T.kinds.includes(x.k) && plat(x.p));

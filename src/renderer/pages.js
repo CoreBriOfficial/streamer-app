@@ -1,5 +1,5 @@
 'use strict';
-/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit, GiveawayKit, PF_ICON, EmoteKit, EventsKit, LabelsKit */
+/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit, GiveawayKit, PF_ICON, EmoteKit, EventsKit, LabelsKit, PointsKit */
 
 const chk = (bind, on, label) => `<label class="chk"><input type="checkbox" data-bind="${bind}" ${on ? 'checked' : ''}>${label}</label>`;
 const inp = (bind, val, label, extra = '') => `<label class="f">${label}<input class="i" data-bind="${bind}" value="${esc(val)}" ${extra}></label>`;
@@ -558,7 +558,7 @@ App.pages.widgets = {
   onResize() { if (this.tab === 'alerts') Preview.fit(); },
   onBind(key, v, type) {
     if (key.startsWith('alerts.')) api.emit('alerts', { type: 'config' });
-    if (key.startsWith('labels.')) { api.emit('labels', { type: 'config' }); if (type === 'change' && /\.(type|period|platform|name|text|emptyText)$/.test(key)) App.rerender(); }
+    if (key.startsWith('labels.')) { api.emit('labels', { type: 'config' }); if (type === 'change' && /\.(type|period|platform|name|text|emptyText|rank)$/.test(key)) App.rerender(); }
     if (key.startsWith('eventWidgets.')) { api.emit('events', { type: 'config' }); if (type === 'change' && /\.(layout|kinds|platform|name)/.test(key)) App.rerender(); }
     if (type === 'change' && /enabled|separate/.test(key)) App.rerender();
   }
@@ -569,15 +569,16 @@ function lbUrl(l, preview) { const u = App.overlayUrl('labels'); return u ? `${u
 const lbPeriodName = (p) => (LabelsKit.PERIODS.find(x => x[0] === p) || [p, p])[1];
 function lbTitle(l) {
   const T = LabelsKit.TYPES[l.type] || {};
-  return l.name || (T.name + (T.group !== 'latest' ? ' · ' + lbPeriodName(l.period) : ''));
+  return l.name || (T.group === 'points' ? `Hearth Points #${l.rank || 1}` : T.name + (T.group !== 'latest' ? ' · ' + lbPeriodName(l.period) : ''));
 }
 function lbValue(l) {
   const d = App.S.labelData || {};
-  return LabelsKit.compute(l, d, { streamStart: d.streamStart || 0, appStart: App.session.since });
+  const pointsTop = PointsKit.board(App.S.points || {}, 30).map(u => ({ n: u.n, p: u.p, pl: u.pl }));
+  return LabelsKit.compute(l, { ...d, pointsTop }, { streamStart: d.streamStart || 0, appStart: App.session.since });
 }
 function labelsTab(page) {
   const list = (App.S.labels || []).map(LabelsKit.normalize);
-  const groups = [['latest', 'Latest'], ['top', 'Top'], ['count', 'Counts']];
+  const groups = [['latest', 'Latest'], ['top', 'Top'], ['count', 'Counts'], ['points', 'Hearth Points (Pro)']];
   const typeSel = (p, val) => `<label class="f">Shows<select class="i" data-bind="${p}">${groups.map(([g, gl]) => `<optgroup label="${gl}">${Object.entries(LabelsKit.TYPES).filter(([, t]) => t.group === g).map(([k, t]) => `<option value="${k}" ${k === val ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</optgroup>`).join('')}</select></label>`;
   const rows = list.map((l, j) => { const v = lbValue(l); return `<tr class="${j === page.lbSel ? 'sel' : ''}" data-act="lbSel" data-i="${j}"><td><b>${esc(lbTitle(l))}</b></td><td class="${v.empty ? 'muted' : ''}">${esc(v.text)}</td><td>${l.platform === 'both' ? 'Twitch + Kick' : l.platform === 'kick' ? 'Kick' : 'Twitch'}</td><td style="text-align:right">${copyBtn(lbUrl(l))}</td></tr>`; }).join('');
   const head = `<section class="card"><div class="card-head"><h2>Your labels</h2><button class="btn primary sm" data-act="lbAdd">+ New label</button></div>
@@ -586,7 +587,7 @@ function labelsTab(page) {
   if (!list.length) return head;
   const i = Math.min(page.lbSel, list.length - 1), l = list[i], p = `labels.${i}`, st = l.style, T = LabelsKit.TYPES[l.type] || {};
   const color = (k, lab) => `<label class="f">${lab}<input type="color" data-bind="${p}.style.${k}" value="${esc(st[k])}"></label>`;
-  const vars = T.group === 'count' ? '{count}' : T.group === 'top' ? '{name}, {amount}' : l.type === 'latest-redeem' ? '{name}, {reward}' : '{name}, {amount}';
+  const vars = T.group === 'points' ? '{rank}, {name}, {amount}' : T.group === 'count' ? '{count}' : T.group === 'top' ? '{name}, {amount}' : l.type === 'latest-redeem' ? '{name}, {reward}' : '{name}, {amount}';
   return head + `<section class="card"><div class="card-head"><h2>${esc(lbTitle(l))}</h2><div class="btns"><button class="btn sm" data-act="lbDup" data-i="${i}">Duplicate</button><button class="btn sm danger" data-act="lbDel" data-i="${i}">Delete</button></div></div>
     <div class="ev-stage lb-stage"><iframe id="lbFrame" title="Label preview" src="${esc(lbUrl(l, true))}"></iframe></div>
     <div class="btns" style="margin-top:8px"><span class="muted">Test:</span>${[['follow', 'Follow'], ['sub', 'Sub'], ['gift', 'Gift 5'], ['bits', 'Bits 500'], ['raid', 'Raid']].map(([k, lab]) => `<button class="btn sm fill" data-act="lbTest" data-k="${k}">${lab}</button>`).join('')}<span class="muted small">Tests only show in the preview and OBS. They don't count toward your totals.</span></div>
@@ -594,7 +595,7 @@ function labelsTab(page) {
   <div class="row">
     <section class="card grow1"><h2>What it shows</h2>
       ${typeSel(p + '.type', l.type)}
-      <div class="g2">${T.group !== 'latest' ? sel(p + '.period', l.period, 'For', LabelsKit.PERIODS) : '<span></span>'}${sel(p + '.platform', l.platform, 'From', [['both', 'Twitch and Kick'], ['twitch', 'Twitch only'], ['kick', 'Kick only']])}</div>
+      <div class="g2">${T.group === 'points' ? sel(p + '.rank', String(l.rank || 1), 'Leaderboard spot', Array.from({ length: 10 }, (_, i) => [String(i + 1), '#' + (i + 1)])) : T.group !== 'latest' ? sel(p + '.period', l.period, 'For', LabelsKit.PERIODS) : '<span></span>'}${sel(p + '.platform', l.platform, 'From', [['both', 'Twitch and Kick'], ['twitch', 'Twitch only'], ['kick', 'Kick only']])}</div>
       ${inp(p + '.name', l.name, 'Name in this list (optional)', 'placeholder="' + esc(lbTitle({ ...l, name: '' })) + '"')}
       ${inp(p + '.text', l.text, `Text (use ${vars})`, 'placeholder="' + esc(T.tpl) + '"')}
       <div class="muted" style="margin:-4px 0 8px">Leave empty for the default. Example: <code>Top gifter: {name} ({amount})</code></div>
@@ -697,6 +698,122 @@ function alertRows(prefix, A, types, platform) {
 function lookRow(prefix, st) {
   return `<h2>Look</h2><div class="g4"><label class="f">Accent<input type="color" data-bind="${prefix}.accent" value="${esc(st.accent || '#3DD9C1')}"></label><label class="f">Box<input type="color" data-bind="${prefix}.bg" value="${esc(st.bg || '#12141A')}"></label><label class="f">Text<input type="color" data-bind="${prefix}.text" value="${esc(st.text || '#ECEDEF')}"></label>${sel(prefix + '.animation', st.animation || 'slide', 'Animation', [['slide', 'Slide up'], ['pop', 'Pop'], ['fade', 'Fade']])}</div>`;
 }
+
+// ====================== PRO › HEARTH POINTS ======================
+const ptsTime = (m) => { m = Math.round(m || 0); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`; };
+App.pages['pro-points'] = {
+  q: '', plat: 'all', perm: null,
+  render() {
+    const P = PointsKit.settings(App.S.points || {}), b = P.bonus, pp = 'points';
+    const head = `<div class="head"><div><h1>${esc(P.name)} <span class="tag pro">PRO</span></h1><div class="sub">One loyalty currency for Twitch and Kick. Viewers earn by hanging out and chatting, then spend points on rewards you set up.</div></div>
+      <label class="chk big">${''}<input type="checkbox" data-bind="points.enabled" ${P.enabled !== false ? 'checked' : ''}><b>${P.enabled !== false ? 'On' : 'Off'}</b></label></div>`;
+    if (!App.isPro()) return head + proLocked(P.name);
+    const users = Object.values(P.users || {});
+    const total = users.reduce((a, u) => a + (u.p || 0), 0);
+    const needPerm = !App.tw.hasScope('moderator:read:chatters') || App.pointsNoScope;
+    const perm = needPerm ? `<section class="card gold" id="ptsPerm"><div class="card-head"><b class="warn">Let lurkers earn on Twitch too</b></div>
+      ${this.perm ? this.perm : `<div class="muted">Give Hearth Live permission to see who's in your Twitch chat. Until then, Twitch viewers earn points by chatting, like Kick.</div>
+      <div class="btns"><button class="btn gold" data-act="ptsPermission">Give permission</button></div>`}</section>` : '';
+    const num = (k, v, l, extra = '') => `<label class="f">${l}<input class="i" type="number" min="0" data-bind="${pp}.${k}" value="${esc(v)}" ${extra}></label>`;
+    const rewards = (P.rewards || []).map((r, i) => {
+      const rp = `${pp}.rewards.${i}`;
+      return `<div class="alert-row"><div class="reward-grid">
+        <label class="chk" title="On or off"><input type="checkbox" data-bind="${rp}.enabled" ${r.enabled !== false ? 'checked' : ''} aria-label="Reward on"></label>
+        <label class="f">Reward<input class="i" data-bind="${rp}.name" value="${esc(r.name)}"></label>
+        <label class="f">Command<input class="i" data-bind="${rp}.command" value="${esc(r.command)}"></label>
+        <label class="f">Cost<input class="i" type="number" min="0" data-bind="${rp}.cost" value="${esc(r.cost)}"></label>
+        <label class="f">Cooldown (s)<input class="i" type="number" min="0" data-bind="${rp}.cooldown" value="${esc(r.cooldown || 0)}"></label>
+        <button class="icon-x" data-act="ptsRewardDel" data-i="${i}" aria-label="Delete reward">✕</button></div>
+        <div class="ar-media"><div class="seg" role="group" aria-label="What it does">
+          <button class="${r.action === 'pack' ? 'on' : ''}" data-act="ptsRewardType" data-i="${i}" data-t="pack">Open a card pack</button>
+          <button class="${r.action !== 'pack' ? 'on' : ''}" data-act="ptsRewardType" data-i="${i}" data-t="alert">Show an alert</button></div>
+          ${r.action === 'pack' ? '<span class="muted small">Uses your Card Pack Opener cards (Pro › Widgets)</span>' : `<input class="i" style="flex:1 1 240px" data-bind="${rp}.text" value="${esc(r.text || '')}" placeholder="{user} redeemed {reward}" aria-label="Alert text">`}
+        </div></div>`;
+    }).join('');
+    return head + proBanner() + perm + `
+    <div class="g4 stats">
+      <div class="card stat"><div class="muted">Viewers with points</div><b>${users.filter(u => u.p > 0).length.toLocaleString()}</b></div>
+      <div class="card stat"><div class="muted">${esc(P.name)} out there</div><b>${PointsKit.fmt(total)}</b></div>
+      <div class="card stat"><div class="muted">Twitch / Kick viewers</div><b>${users.filter(u => u.pl !== 'kick').length} / ${users.filter(u => u.pl === 'kick').length}</b></div>
+      <div class="card stat"><div class="muted">Top viewer</div><b>${esc((PointsKit.board(P, 1)[0] || {}).n || '—')}</b></div>
+    </div>
+    <div class="row">
+      <section class="card grow1"><h2>How viewers earn</h2>
+        <div class="g2">${inp(pp + '.name', P.name, 'Name of your points', 'maxlength="24"')}${sel(pp + '.every', String(P.every), 'Pay out every', [['1', '1 minute'], ['2', '2 minutes'], ['5', '5 minutes'], ['10', '10 minutes'], ['15', '15 minutes']])}</div>
+        <div class="earn-row">${PF_ICON.twitch}<div class="grow"><b>Twitch</b><div class="muted">Everyone in your chat earns, even lurkers. Chatting earns a bonus.</div></div></div>
+        <div class="g2">${num('watch', P.watch, 'For being in chat')}${num('chatBonus', P.chatBonus, 'Bonus for chatting')}</div>
+        <div class="earn-row">${PF_ICON.kick}<div class="grow"><b>Kick</b><div class="muted">Kick doesn't share who's watching, so viewers earn when they chat.</div></div></div>
+        <div class="g2">${num('kickActive', P.kickActive, 'For chatting')}<label class="f">Subscribers earn<select class="i" data-bind="${pp}.subMultiplier">${[['1', 'the same'], ['1.25', '1.25×'], ['1.5', '1.5×'], ['2', '2×'], ['3', '3×']].map(([v, l]) => `<option value="${v}" ${String(P.subMultiplier) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+        ${chk(pp + '.onlyLive', P.onlyLive !== false, 'Only while I\'m live')}
+        <h3 class="small" style="margin:14px 0 6px">Bonus points</h3>
+        <div class="g3">${num('bonus.follow', b.follow, 'Follow')}${num('bonus.sub', b.sub, 'Sub or resub')}${num('bonus.gift', b.gift, 'Each gifted sub')}${num('bonus.bitsPer100', b.bitsPer100, 'Every 100 bits')}${num('bonus.raid', b.raid, 'Raid or host')}</div>
+        <label class="f">Never give points to<textarea class="i" rows="2" data-bind="${pp}.ignore">${esc(P.ignore)}</textarea></label>
+      </section>
+      <section class="card grow1"><div class="card-head"><h2>Rewards</h2><button class="btn sm primary" data-act="ptsRewardAdd">+ Add reward</button></div>
+        <div class="muted" style="margin-bottom:8px">Viewers type the command in Twitch or Kick chat to spend their points.</div>
+        ${rewards || '<div class="empty">No rewards yet.</div>'}
+        <h3 class="small" style="margin:14px 0 6px">Chat commands</h3>
+        <div class="cmds"><code>!points</code> balance and rank · <code>!top</code> top 5 · <code>!addpoints @name 100</code> and <code>!removepoints @name 100</code> for mods</div>
+        <div class="muted" style="margin-top:6px">Kick viewers' commands and rewards work, but replies can only be posted in Twitch chat for now. You'll see Kick replies in your app chat. Show balances on stream with a Hearth Points label (Widgets › Labels).</div>
+      </section>
+    </div>
+    <section class="card"><div class="card-head"><h2>Viewers</h2>
+      <div class="chips tight">${[['all', 'All'], ['twitch', PF_ICON.twitch + 'Twitch'], ['kick', PF_ICON.kick + 'Kick']].map(([v, l]) => `<button class="chip sm ${this.plat === v ? 'on' : ''}" data-act="ptsPlat" data-v="${v}">${l}</button>`).join('')}</div></div>
+      <input class="i" id="ptsSearch" placeholder="Find a viewer" value="${esc(this.q)}" autocomplete="off" style="margin-bottom:8px">
+      <div id="ptsList">${this.listHtml()}</div></section>`;
+  },
+  listHtml() {
+    const P = App.S.points || {}, q = this.q.trim().toLowerCase();
+    const all = Object.entries(P.users || {}).filter(([, u]) => u.p > 0 || q).sort((a, b) => (b[1].p || 0) - (a[1].p || 0));
+    const rows = all.map(([k, u], i) => ({ k, u, rank: i + 1 })).filter(x => (this.plat === 'all' || x.u.pl === this.plat) && (!q || String(x.u.n).toLowerCase().includes(q))).slice(0, 50);
+    if (!rows.length) return `<div class="empty">${q ? 'No viewer with that name yet.' : 'No points given out yet. They start coming in during your next stream.'}</div>`;
+    return `<div style="overflow-x:auto"><table class="t"><thead><tr><th style="width:8%">#</th><th>Viewer</th><th style="width:16%">Points</th><th style="width:14%">Watched</th><th style="width:30%">Adjust</th></tr></thead><tbody>${rows.map(({ k, u, rank }) => `<tr><td class="muted">${rank}</td><td>${PF_ICON[u.pl] || PF_ICON.twitch}<b>${esc(u.n)}</b>${u.sub ? ' <span class="tag gold-tag">SUB</span>' : ''}</td><td><b>${PointsKit.fmt(u.p || 0)}</b></td><td class="muted">${ptsTime(u.m)}</td>
+      <td><div class="adj"><input class="i" type="number" min="1" value="100" id="adj-${esc(k).replace(/[^\w-]/g, '_')}" aria-label="Amount"><button class="btn sm fill" data-act="ptsAdjust" data-k="${esc(k)}" data-sign="1">Give</button><button class="btn sm fill" data-act="ptsAdjust" data-k="${esc(k)}" data-sign="-1">Take</button></div></td></tr>`).join('')}</tbody></table></div>`;
+  },
+  mount() {
+    const s = document.getElementById('ptsSearch');
+    if (s) s.addEventListener('input', () => { this.q = s.value; const l = document.getElementById('ptsList'); if (l) l.innerHTML = this.listHtml(); });
+  },
+  onPoints() {
+    if (document.activeElement && document.activeElement.matches('input, select, textarea')) { const l = document.getElementById('ptsList'); if (l && !l.contains(document.activeElement)) l.innerHTML = this.listHtml(); return; }
+    App.rerender();
+  },
+  onBind(key, v, type) { if (type === 'change' && /^points\.(enabled|name|rewards)/.test(key)) App.rerender(); }
+};
+Object.assign(App.actions, {
+  ptsPlat(el) { App.pages['pro-points'].plat = el.dataset.v; App.rerender(); },
+  async ptsRewardAdd() {
+    const list = [...(App.S.points.rewards || []), { id: uid(), name: 'New reward', command: '!reward', cost: 250, cooldown: 30, action: 'alert', text: '{user} redeemed {reward}', enabled: true }];
+    await App.save('points.rewards', list); App.rerender();
+  },
+  async ptsRewardDel(el) { await App.save('points.rewards', App.S.points.rewards.filter((_, j) => j !== Number(el.dataset.i))); App.rerender(); },
+  async ptsRewardType(el) { await App.save(`points.rewards.${el.dataset.i}.action`, el.dataset.t); App.rerender(); },
+  async ptsAdjust(el) {
+    const k = el.dataset.k, u = App.S.points.users[k];
+    const box = document.getElementById('adj-' + k.replace(/[^\w-]/g, '_'));
+    const amt = Math.abs(parseInt(box && box.value, 10)) || 0;
+    if (!u || !amt) return;
+    u.p = Math.max(0, (u.p || 0) + amt * Number(el.dataset.sign));
+    App.log('points', `${el.dataset.sign === '1' ? 'gave' : 'took'} ${amt} ${el.dataset.sign === '1' ? 'to' : 'from'} ${u.n}`);
+    App.pointsSaved();
+    App.toast(`${u.n} now has ${PointsKit.fmt(u.p)} ${App.S.points.name || 'points'}.`);
+  },
+  // Adds the "who's in chat" permission without logging out.
+  async ptsPermission() {
+    const P = App.pages['pro-points'], tw = App.tw;
+    let dev;
+    try { dev = await tw.startLogin(); } catch (e) { return App.toast(e.message, true); }
+    P.perm = `<div class="muted">Your code</div><div class="code-big">${esc(dev.user_code)}</div><div class="muted">Twitch opened in your browser. Check the code matches and press <b>Authorize</b>. This continues by itself.</div>`;
+    App.rerender(); api.open(dev.verification_uri);
+    try {
+      await tw.pollLogin(dev, () => false);
+      P.perm = null; App.pointsNoScope = false;
+      App.log('login', 'added the who-is-in-chat permission');
+      App.toast('Done! Lurkers on Twitch now earn points too.');
+    } catch (e) { P.perm = null; App.toast(e.message, true); }
+    App.rerender();
+  }
+});
 
 // ====================== PRO › WIDGETS ======================
 App.pages['pro-widgets'] = {

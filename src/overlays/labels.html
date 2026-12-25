@@ -30,7 +30,7 @@
   async function load() {
     const cfg = await OV.config('labels');
     label = LabelsKit.normalize((cfg.labels || []).find(x => x.id === id) || (cfg.labels || [])[0]);
-    data = { log: cfg.log || [], totals: cfg.totals || {} };
+    data = { log: cfg.log || [], totals: cfg.totals || {}, pointsTop: cfg.pointsTop || [] };
     ctx = { streamStart: cfg.streamStart || 0, appStart: cfg.appStart || 0 };
     style(); last = null; draw();
   }
@@ -50,7 +50,7 @@
 
   function draw() {
     let v = LabelsKit.compute(label, data, ctx);
-    if (v.empty && preview) v = { text: LabelsKit.fill(label.text || LabelsKit.TYPES[label.type].tpl, { name: 'nightowl', amount: '25', count: '128', reward: 'Hydrate!' }), empty: false };
+    if (v.empty && preview) v = { text: LabelsKit.fill(label.text || LabelsKit.TYPES[label.type].tpl, { name: 'nightowl', amount: '25', count: '128', reward: 'Hydrate!', rank: label.rank || 1 }), empty: false };
     if (v.text === last) return;
     const changed = last !== null;
     last = v.text;
@@ -65,6 +65,7 @@
   OV.listen('labels', (d) => {
     if (d.type === 'config') return load();
     if (d.type === 'stream') { ctx.streamStart = d.streamStart || 0; return draw(); }
+    if (d.type === 'points') { data.pointsTop = d.top || []; return draw(); }
     if (d.type === 'event' && d.ev) { LabelsKit.addEvent(data, d.ev); draw(); }
   });
 })();

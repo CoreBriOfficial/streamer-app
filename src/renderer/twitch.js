@@ -6,7 +6,8 @@
     'channel:manage:redemptions', 'channel:read:redemptions',
     'moderator:read:followers', 'channel:manage:broadcast',
     'clips:edit', 'moderator:manage:chat_settings',
-    'bits:read', 'channel:read:subscriptions'
+    'bits:read', 'channel:read:subscriptions',
+    'moderator:read:chatters' // Hearth Points: who is in chat
   ];
 
   class Emitter {
@@ -65,6 +66,7 @@
         });
         if (r.ok && r.data && r.data.access_token) {
           await this.saveToken(r.data);
+          this.scopes = r.data.scope || r.data.scopes || null;
           await this.loadUser();
           return this.user;
         }
@@ -117,7 +119,7 @@
 
     async validate() {
       const r = await this.api.request({ url: 'https://id.twitch.tv/oauth2/validate', headers: { Authorization: 'OAuth ' + this.tok.access } });
-      if (r.ok) return 'ok';
+      if (r.ok) { this.scopes = (r.data && r.data.scopes) || null; return 'ok'; }
       if (r.status === 401) return (await this.refresh()) ? 'ok' : (this.refreshProblem === 'invalid' ? 'invalid' : 'offline');
       this.log('login', `checking Twitch login: no good answer (status ${r.status || 'no answer'})`);
       return 'offline';
@@ -144,6 +146,20 @@
         const err = new Error(msg); err.status = r.status; throw err;
       }
       return r.data;
+    }
+
+    // Hearth Points: everyone connected to chat right now. Needs the moderator:read:chatters permission.
+    hasScope(s) { return !this.scopes || this.scopes.includes(s); }
+    async getChatters(maxPages = 20) {
+      const out = [];
+      let after;
+      for (let i = 0; i < maxPages; i++) {
+        const d = await this.helix('GET', 'chat/chatters', { query: { broadcaster_id: this.user.id, moderator_id: this.user.id, first: 1000, after } });
+        for (const c of d.data || []) out.push({ login: c.user_login, name: c.user_name });
+        after = d.pagination && d.pagination.cursor;
+        if (!after) break;
+      }
+      return out;
     }
 
     async loadUser() {

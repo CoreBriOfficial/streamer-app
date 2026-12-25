@@ -186,3 +186,17 @@ canvas.sched { width: 100%; max-width: 460px; aspect-ratio: 1; border-radius: va
 /* "new messages" button in chat boxes */
 .chat-jump { position: sticky; bottom: 8px; display: block; margin: 6px auto 0; z-index: 2; background: var(--accent); color: var(--accent-text); border: 0; border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
 .chat-jump[hidden] { display: none; }
+
+/* Hearth Points */
+.earn-row { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; }
+.earn-row img.pf { width: 26px; height: 26px; margin: 0; }
+.adj { display: flex; gap: 6px; align-items: center; }
+.adj .i { width: 80px; padding: 6px 8px; }
+.stats .stat b { display: block; font-size: 22px; margin-top: 4px; }
+.stats .stat { margin-bottom: 0; }
+.cmds code { background: var(--panel2); padding: 2px 6px; border-radius: 6px; }
+label.chk.big b { font-size: 15px; }
+.reward-grid { display: grid; grid-template-columns: auto minmax(0, 1.6fr) minmax(0, 1fr) 76px 92px auto; gap: 8px; align-items: end; }
+.reward-grid .chk { padding-bottom: 10px; }
+.reward-grid .icon-x { margin-bottom: 8px; }
+.reward-grid .f { margin: 0; }

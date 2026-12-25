@@ -86,6 +86,18 @@ const DEFAULTS = {
     { id: 'label-top-gifter', name: 'Top gifter this month', type: 'top-gifter', period: 'month' }
   ],
   labelData: { log: [], totals: {}, streamStart: 0 },
+  // Hearth Points (Pro › Hearth Points)
+  points: {
+    enabled: true, name: 'Hearth Points', every: 5, watch: 10, kickActive: 10, chatBonus: 5, onlyLive: true, subMultiplier: 1.5,
+    bonus: { follow: 50, sub: 500, gift: 250, bitsPer100: 100, raid: 100 },
+    ignore: 'nightbot, streamelements, moobot, botrix, kickbot, streamlabs, fossabot, wizebot, soundalerts, sery_bot',
+    rewards: [
+      { id: 'pts-pack', name: 'Open a card pack', command: '!pack', cost: 500, cooldown: 30, action: 'pack', text: '', enabled: true },
+      { id: 'pts-hydrate', name: 'Hydrate!', command: '!hydrate', cost: 200, cooldown: 120, action: 'alert', text: '{user} says: drink some water!', enabled: true },
+      { id: 'pts-hype', name: 'Hype train horn', command: '!hype', cost: 300, cooldown: 60, action: 'alert', text: '{user} is bringing the hype!', enabled: true }
+    ],
+    users: {}
+  },
   giveaway: { keyword: '!enter', who: 'everyone', announce: true, removeWinners: true, open: false, round: 1, entries: [], winners: [] },
   stats: { chatters: {} }
 };

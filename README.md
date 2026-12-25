@@ -68,6 +68,7 @@ Pro is free for all testers during the beta.
 
 | Page | What it does |
 |---|---|
+| **Pro › Hearth Points** | A loyalty currency for Twitch and Kick. Twitch viewers earn for being in chat (lurkers too), Kick viewers earn by chatting, and everyone gets bonuses for follows, subs, gifts, bits and raids. Viewers spend points on rewards with chat commands like `!pack`, and check their balance with `!points`. |
 | **Pro › Widgets** | Card Pack Opener: viewers redeem channel points to open a pack of cards you design, with rarities, pictures and a top collectors list. |
 | **Pro › Chat overlay** | Extra chat styles (Neon, Glass, Retro) and your own custom CSS. |
 | **Pro › Appearance** | App themes (Hearth, Midnight, Daylight, Grape) and custom colors. |
