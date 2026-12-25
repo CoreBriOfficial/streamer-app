@@ -32,14 +32,18 @@
       this.stopped = true;
     }
 
+    // Returns 'ok', 'none' (never logged in), 'invalid' (Twitch says log in again) or 'offline' (couldn't reach Twitch).
+    // Only 'invalid' means the login is really gone. 'offline' keeps it and tries again.
     async load(clientId) {
       this.clientId = clientId;
       this.tok = await this.api.getSecret('twitchToken');
-      if (!this.tok || !clientId) return false;
-      const ok = await this.validate();
-      if (!ok) return false;
-      await this.loadUser();
-      return !!this.user;
+      if (!this.tok || !clientId) { this.log('login', this.tok ? 'no Client ID set' : 'no saved Twitch login'); return 'none'; }
+      const v = await this.validate();
+      if (v !== 'ok') { this.log('login', `saved Twitch login check: ${v}`); return v; }
+      try { await this.loadUser(); } catch (e) { this.log('login', 'could not load your Twitch profile: ' + e.message); return e.status === 401 ? 'invalid' : 'offline'; }
+      if (!this.user) return 'offline';
+      this.log('login', `saved Twitch login works (${this.user.login}), good for ${Math.round((this.tok.expiresAt - Date.now()) / 60000)} more min`);
+      return 'ok';
     }
 
     // ---- Device code login ----
@@ -77,20 +81,46 @@
       await this.api.setSecret('twitchToken', this.tok);
     }
 
-    async refresh() {
-      if (!this.tok || !this.tok.refresh) return false;
-      const r = await this.api.request({ url: 'https://id.twitch.tv/oauth2/token', method: 'POST', form: { client_id: this.clientId, grant_type: 'refresh_token', refresh_token: this.tok.refresh } });
-      if (!r.ok || !r.data || !r.data.access_token) { this.log('login', `renewing Twitch login failed (status ${r.status || 'no answer'})`); return false; }
-      await this.saveToken(r.data);
-      this.log('login', `Twitch login renewed, good for ${Math.round((r.data.expires_in || 0) / 60)} min`);
-      return true;
+    // Renews the login. Only one renewal runs at a time: Twitch replaces the refresh token each time,
+    // so two at once would make the second fail and look like a logout.
+    refresh() {
+      if (this.refreshing) return this.refreshing;
+      this.refreshing = this.doRefresh().finally(() => { this.refreshing = null; });
+      return this.refreshing;
+    }
+    async doRefresh() {
+      if (!this.tok || !this.tok.refresh) { this.refreshProblem = 'invalid'; return false; }
+      const used = this.tok.refresh;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const r = await this.api.request({ url: 'https://id.twitch.tv/oauth2/token', method: 'POST', form: { client_id: this.clientId, grant_type: 'refresh_token', refresh_token: used } });
+        if (r.ok && r.data && r.data.access_token) {
+          await this.saveToken(r.data);
+          this.refreshProblem = null;
+          this.log('login', `Twitch login renewed, good for ${Math.round((r.data.expires_in || 0) / 60)} min`);
+          return true;
+        }
+        if (r.status === 400 || r.status === 401) {
+          // A newer login may already be saved (renewed elsewhere a moment ago). Use it if so.
+          const saved = await this.api.getSecret('twitchToken').catch(() => null);
+          if (saved && saved.refresh && saved.refresh !== used) { this.tok = saved; this.refreshProblem = null; this.log('login', 'using the login that was just renewed'); return true; }
+          this.refreshProblem = 'invalid';
+          this.log('login', `Twitch says the saved login is no longer valid (status ${r.status}${r.data && r.data.message ? ': ' + r.data.message : ''})`);
+          this.emit('loginExpired');
+          return false;
+        }
+        this.log('login', `renewing Twitch login: no good answer (status ${r.status || 'no answer'}), try ${attempt} of 3`);
+        if (attempt < 3) await new Promise(res => setTimeout(res, 1500 * attempt));
+      }
+      this.refreshProblem = 'offline';
+      return false;
     }
 
     async validate() {
       const r = await this.api.request({ url: 'https://id.twitch.tv/oauth2/validate', headers: { Authorization: 'OAuth ' + this.tok.access } });
-      if (r.ok) return true;
-      if (r.status === 401) return this.refresh();
-      return false;
+      if (r.ok) return 'ok';
+      if (r.status === 401) return (await this.refresh()) ? 'ok' : (this.refreshProblem === 'invalid' ? 'invalid' : 'offline');
+      this.log('login', `checking Twitch login: no good answer (status ${r.status || 'no answer'})`);
+      return 'offline';
     }
 
     async logout() {
@@ -266,7 +296,10 @@
           if (p.command === 'NOTICE' && /authentication failed|improperly formatted auth/i.test(p.trailing)) {
             this.chatLost(ws, 'Renewing your Twitch login', 60000);
             this.refresh().then(ok => {
-              if (ok) { clearTimeout(this.chatRetryTimer); this.connectChat(true); } else { clearTimeout(this.chatRetryTimer); this.setChatState('error', 'Twitch login expired. Log in again.'); }
+              clearTimeout(this.chatRetryTimer);
+              if (ok) this.connectChat(true);
+              else if (this.refreshProblem === 'invalid') this.setChatState('error', 'Twitch login expired. Log in again.');
+              else this.chatRetryTimer = setTimeout(() => this.connectChat(), 15000); // couldn't reach Twitch: keep trying
             });
             return;
           }

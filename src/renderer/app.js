@@ -112,10 +112,36 @@ const App = {
     this.bindGlobal();
     const clientId = this.clientId();
     if (!clientId) return this.renderSetup();
-    let ok = false;
-    try { ok = await this.tw.load(clientId); } catch (e) { console.warn(e); }
-    if (!ok) return this.renderLogin();
-    this.startSession();
+    this.tw.on('log', (a, t) => this.log(a, t));
+    this.startLogWatch();
+    await this.tryLogin(clientId);
+  },
+
+  // Checks the saved Twitch login. If Twitch can't be reached (internet still starting, Twitch hiccup),
+  // keep the login and try again instead of showing the login screen.
+  async tryLogin(clientId) {
+    let r = 'offline';
+    try { r = await this.tw.load(clientId); } catch (e) { console.warn(e); this.log('error', 'login check failed: ' + e.message); }
+    clearTimeout(this.loginRetry);
+    if (r === 'ok') return this.startSession();
+    if (r === 'offline') return this.renderOffline(clientId);
+    this.renderLogin(r === 'invalid' ? 'Your Twitch login ran out. Log in again to keep going.' : undefined);
+  },
+  renderOffline(clientId) {
+    this.offlineTries = (this.offlineTries || 0) + 1;
+    const wait = Math.min(60, 5 * this.offlineTries);
+    $('#root').innerHTML = `<div class="center"><div class="card onboard">
+      ${brandHtml(this.cfg.appName)}
+      <h1>Can't reach Twitch right now</h1>
+      <div class="sub">Your login is still saved. This usually means the internet is still connecting or Twitch is having a moment. Trying again in <b id="offlineWait">${wait}</b> seconds.</div>
+      <div class="btns"><button class="btn primary" data-act="retryLogin">Try again now</button><button class="btn" data-act="login">Log in again instead</button></div>
+    </div></div>`;
+    let left = wait;
+    this.loginRetry = setInterval(() => {
+      left--; const el = document.getElementById('offlineWait'); if (el) el.textContent = String(Math.max(0, left));
+      if (left <= 0) { clearInterval(this.loginRetry); this.tryLogin(clientId); }
+    }, 1000);
+    window.addEventListener('online', () => { clearInterval(this.loginRetry); this.tryLogin(clientId); }, { once: true });
   },
 
   clientId() { return String((this.S.twitch && this.S.twitch.clientId) || this.cfg.twitchClientId || '').trim(); },
@@ -199,9 +225,10 @@ const App = {
 
   startSession() {
     const tw = this.tw;
+    clearInterval(this.loginRetry); this.offlineTries = 0;
     this.startLogWatch();
     this.log('app', `logged in as ${tw.user ? tw.user.login : '?'} · Kick ${this.S.kick && this.S.kick.slug ? 'set to ' + this.S.kick.slug : 'not set'} · chat log ${this.S.settings.logChat === false ? 'off' : 'on'}`);
-    tw.on('log', (a, t) => this.log(a, t));
+    tw.on('loginExpired', () => { this.warning = 'Your Twitch login ran out. Go to Settings, click Log out, then log in again.'; this.call('onWarning'); this.toast(this.warning, true); });
     tw.on('chat', (m) => this.onChat(m));
     tw.on('event', (e) => this.onEvent(e));
     tw.on('clear', (c) => api.emit('chat', { type: 'clear', ...c }));
@@ -309,6 +336,7 @@ const App = {
     // Internet back or PC woke up: reconnect now instead of waiting for the old connections to time out.
     window.addEventListener('online', () => this.reconnectAll('Internet connection came back'));
     if (api.onResume) api.onResume(() => this.reconnectAll('PC woke up'));
+    if (api.onOverlayReady) api.onOverlayReady(async () => { this.overlay = await api.overlayInfo(); this.log('overlay', 'OBS overlays are running'); if (this.tw && this.tw.user) this.rerender(); });
     window.addEventListener('resize', () => { cancelAnimationFrame(rt); rt = requestAnimationFrame(() => { this.fitChat(); this.call('onResize'); }); });
     document.addEventListener('click', (e) => {
       const nav = e.target.closest('[data-page]');

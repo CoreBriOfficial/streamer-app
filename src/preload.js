@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('api', {
   kickStop: call('kick:stop'),
   onKickEvent: (fn) => { const h = (_e, ev) => fn(ev); ipcRenderer.on('kick:event', h); return () => ipcRenderer.removeListener('kick:event', h); },
   onResume: (fn) => ipcRenderer.on('app:resume', () => fn()),
+  onOverlayReady: (fn) => ipcRenderer.on('overlay:ready', () => fn()),
   logLines: (lines) => ipcRenderer.send('log:lines', lines),
   logInfo: () => ipcRenderer.invoke('log:info'),
   logOpen: () => ipcRenderer.invoke('log:open'),

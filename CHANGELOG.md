@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-beta.11
+
+### Fixed
+- Getting logged out of Twitch: when several parts of the app renewed the Twitch login at the same moment, one renewal cancelled the other. The login now renews once and everything shares it.
+- Getting logged out when the internet or Twitch was slow at startup. The app now keeps your login, shows "Can't reach Twitch right now" and tries again by itself.
+- Settings, widget changes and the Twitch login could fail to save on Windows when antivirus or backup tools briefly locked the settings file. Saving now retries and never loses changes.
+- If the settings file is ever damaged (for example by a power cut), the app restores it from an automatic backup instead of starting fresh.
+- OBS widget links no longer stop working right after an update or restart. The app waits for the port to free up instead of giving up.
+- The Twitch login is saved to disk right away when it renews.
+
+### Added
+- The session log now records login checks and renewals, settings saves, and the OBS overlay server starting.
+
 ## 0.1.0-beta.10
 
 ### Added

@@ -408,6 +408,14 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   await page.click('nav.side a[data-page="dashboard"]'); await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(OUT, '15-dashboard-daylight.png') });
 
+  // Can't reach Twitch at startup: keep the login and retry, don't show the login screen
+  await page.evaluate(() => App.renderOffline(App.clientId()));
+  await page.waitForTimeout(300);
+  check(await page.locator('h1:text("Can\'t reach Twitch right now")').count() === 1, 'offline screen instead of login');
+  check(await page.locator('[data-act="retryLogin"]').count() === 1 && await page.locator('#offlineWait').count() === 1, 'retry button and countdown');
+  await page.screenshot({ path: path.join(OUT, '39-cant-reach-twitch.png') });
+  await page.click('[data-act="retryLogin"]'); await page.waitForTimeout(800);
+  check(await page.locator('nav.side').count() === 1, 'retry logs straight back in');
   await browser.close(); await ov.close();
   if (errors.length) { console.log('PROBLEMS:\n' + errors.join('\n')); process.exitCode = 1; }
   else console.log('UI test passed. Screenshots in ' + OUT);

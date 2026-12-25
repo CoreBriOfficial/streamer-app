@@ -1042,6 +1042,7 @@ App.pages.giveaways = {
 };
 
 Object.assign(App.actions, {
+  retryLogin() { clearInterval(App.loginRetry); App.tryLogin(App.clientId()); },
   async logSave(el) {
     if (!api.logSave) return;
     const r = await api.logSave(el.dataset.name);

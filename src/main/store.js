@@ -102,23 +102,39 @@ function deepMerge(base, extra) {
   return extra === undefined ? base : extra;
 }
 
+// Waits a moment without async (used between save retries).
+const pause = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch {} };
+const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
 class Store {
   constructor(file) {
     this.file = file;
     this.data = structuredClone(DEFAULTS);
     this.timer = null;
-    try {
-      if (fs.existsSync(file)) this.data = deepMerge(structuredClone(DEFAULTS), JSON.parse(fs.readFileSync(file, 'utf8')));
-      // Hearth Live became the default look; move people still on the old default over once.
-      const ap = this.data.appearance || {};
-      if (!this.data.migrations.hearthTheme) {
-        if (ap.theme === 'midnight' && !ap.custom) ap.theme = 'hearth';
-        if (ap.theme === 'ember') ap.theme = 'hearth';
-        this.data.migrations.hearthTheme = true;
+    this.onError = null;
+    this.loadStatus = 'new';
+    this.lastBackup = 0;
+    // Try the settings file, then the backup, then a save that was cut off. Never start from nothing if any of them is readable.
+    for (const [f, label] of [[file, 'loaded'], [file + '.bak', 'recovered from backup'], [file + '.tmp', 'recovered from an unfinished save']]) {
+      let raw;
+      try { if (!fs.existsSync(f)) continue; raw = fs.readFileSync(f, 'utf8'); } catch (e) { this.loadStatus = 'could not read ' + path.basename(f) + ': ' + e.code; continue; }
+      try {
+        if (!raw.trim()) throw new Error('empty file');
+        this.data = deepMerge(structuredClone(DEFAULTS), JSON.parse(raw));
+        this.loadStatus = label + ` (${Math.round(raw.length / 1024)} KB)`;
+        break;
+      } catch (e) {
+        // Keep a copy of an unreadable file instead of losing it.
+        try { fs.copyFileSync(f, f + '.broken-' + Date.now()); } catch (_) {}
+        this.loadStatus = path.basename(f) + ' was unreadable (' + e.message + ')';
       }
-    } catch (e) {
-      // Keep a copy of an unreadable file instead of losing it.
-      try { fs.copyFileSync(file, file + '.broken-' + Date.now()); } catch (_) {}
+    }
+    // Hearth Live became the default look; move people still on the old default over once.
+    const ap = this.data.appearance || {};
+    if (!this.data.migrations.hearthTheme) {
+      if (ap.theme === 'midnight' && !ap.custom) ap.theme = 'hearth';
+      if (ap.theme === 'ember') ap.theme = 'hearth';
+      this.data.migrations.hearthTheme = true;
     }
   }
   get(key) {
@@ -140,12 +156,36 @@ class Store {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.saveNow(), 300);
   }
+  // Writes to a temporary file, makes sure it reached the disk, then swaps it in.
+  // On Windows, antivirus or backup tools can briefly lock the file, so the swap is retried and never crashes the app.
   saveNow() {
     clearTimeout(this.timer);
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2));
-    fs.renameSync(tmp, this.file);
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      const fd = fs.openSync(tmp, 'w');
+      try { fs.writeSync(fd, JSON.stringify(this.data)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      if (Date.now() - this.lastBackup > 10 * 60000 && fs.existsSync(this.file)) {
+        try { fs.copyFileSync(this.file, this.file + '.bak'); this.lastBackup = Date.now(); } catch (_) {}
+      }
+      for (let i = 1; ; i++) {
+        try { fs.renameSync(tmp, this.file); break; } catch (e) {
+          if (!BUSY.has(e.code)) throw e;
+          if (i < 6) { pause(60 * i); continue; }
+          fs.copyFileSync(tmp, this.file); // last resort: copy over instead of swapping
+          try { fs.unlinkSync(tmp); } catch (_) {}
+          break;
+        }
+      }
+      this.saveFailures = 0;
+      return true;
+    } catch (e) {
+      this.saveFailures = (this.saveFailures || 0) + 1;
+      try { this.onError && this.onError(e, this.saveFailures); } catch (_) {}
+      // Try again shortly; nothing is lost while the app is open.
+      this.timer = setTimeout(() => this.saveNow(), Math.min(30000, 2000 * this.saveFailures));
+      return false;
+    }
   }
 }
 

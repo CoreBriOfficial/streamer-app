@@ -52,7 +52,7 @@ function createWindow() {
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file://')) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
 }
 
-async function startOverlayServer() {
+async function startOverlayServer(waitInBackground) {
   if (overlay) { await overlay.close(); overlay = null; }
   overlay = createOverlayServer({
     overlayDir: path.join(__dirname, '..', 'overlays'),
@@ -67,8 +67,29 @@ async function startOverlayServer() {
     }
   });
   const port = Number(store.get('settings.overlayPort')) || config.overlayPort || 17800;
-  try { overlayPort = await overlay.listen(port); overlayError = null; }
-  catch (e) { overlayPort = null; overlayError = e.code === 'EADDRINUSE' ? `Port ${port} is already in use. Pick another port in Settings.` : String(e.message || e); }
+  // Right after an update or a restart, the old copy of the app can hold the port for a few seconds. Keep trying for 30 seconds
+  // so the OBS links stay the same instead of failing.
+  const mine = overlay;
+  const attempt = async (i) => {
+    if (overlay !== mine) return; // the port was changed in the meantime
+    try {
+      overlayPort = await mine.listen(port); overlayError = null;
+      mlog('overlay', `OBS overlay server running on port ${port}`);
+      if (i > 1 && win && !win.isDestroyed()) win.webContents.send('overlay:ready');
+      return true;
+    } catch (e) {
+      overlayPort = null;
+      overlayError = e.code === 'EADDRINUSE' ? `Port ${port} is already in use. Close other copies of Hearth Live, or pick another port in Settings.` : String(e.message || e);
+      if (e.code !== 'EADDRINUSE' || i >= 15) { mlog('error', `OBS overlay server could not start on port ${port}: ${e.code || e.message}`); return false; }
+      if (i === 1) mlog('overlay', `port ${port} is busy, waiting for it to free up`);
+      if (i === 1 && waitInBackground) { setTimeout(() => attempt(2), 2000); return false; }
+      await new Promise(r => setTimeout(r, 2000));
+      return attempt(i + 1);
+    }
+  };
+  // Keep retrying in the background for up to 30 seconds after an update or restart; the window opens meanwhile.
+  const chain = attempt;
+  return chain(1);
 }
 
 // ---- secrets (Twitch tokens) are encrypted with the OS keychain when available ----
@@ -78,12 +99,13 @@ function setSecret(key, value) {
   else if (safeStorage.isEncryptionAvailable()) all[key] = { enc: true, v: safeStorage.encryptString(JSON.stringify(value)).toString('base64') };
   else all[key] = { enc: false, v: JSON.stringify(value) };
   store.set('secrets', all);
+  store.saveNow(); // logins are saved right away, not a moment later
   return true;
 }
 function getSecret(key) {
   const s = (store.get('secrets') || {})[key];
   if (!s) return null;
-  try { return JSON.parse(s.enc ? safeStorage.decryptString(Buffer.from(s.v, 'base64')) : s.v); } catch { return null; }
+  try { return JSON.parse(s.enc ? safeStorage.decryptString(Buffer.from(s.v, 'base64')) : s.v); } catch (e) { mlog('error', `could not unlock the saved ${key} (${e.message})`); return null; }
 }
 
 function registerIpc() {
@@ -330,8 +352,10 @@ app.whenReady().then(async () => {
   powerMonitor.on('lock-screen', () => mlog('app', 'PC locked'));
   powerMonitor.on('unlock-screen', () => mlog('app', 'PC unlocked'));
   store = new Store(path.join(app.getPath('userData'), 'settings.json'));
+  mlog('app', 'settings ' + store.loadStatus);
+  store.onError = (e, n) => mlog('error', `could not save settings (${e.code || e.message}), attempt ${n}; trying again`);
   registerIpc();
-  await startOverlayServer();
+  await startOverlayServer(true);
   createWindow();
 });
 

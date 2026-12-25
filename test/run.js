@@ -367,6 +367,100 @@ test('session log files', () => {
   assert.strictEqual(lg.list()[0].name, path.basename(lg.file));
 });
 
+test('Twitch login: one renewal at a time, hiccups are not logouts', async () => {
+  delete require.cache[require.resolve('../src/renderer/twitch.js')];
+  const oldIRC = global.IRC; global.IRC = IRC;
+  const { TwitchClient } = require('../src/renderer/twitch.js');
+  const mk = (handler) => {
+    let saved = null, tokenCalls = 0;
+    const api = {
+      getSecret: async () => saved, setSecret: async (_k, v) => { saved = v; },
+      request: async (o) => { if (o.url.endsWith('/oauth2/token')) tokenCalls++; return handler(o, () => tokenCalls); }
+    };
+    const tw = new TwitchClient(api);
+    return { tw, api, setSaved: (v) => { saved = v; }, calls: () => tokenCalls };
+  };
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  try {
+    // two parts of the app notice the expired login at the same moment
+    let used = new Set();
+    const a = mk(async (o) => {
+      if (o.url.endsWith('/oauth2/token')) {
+        await sleep(30);
+        if (used.has(o.form.refresh_token)) return { ok: false, status: 400, data: { message: 'Invalid refresh token' } };
+        used.add(o.form.refresh_token);
+        return { ok: true, status: 200, data: { access_token: 'A2', refresh_token: 'R2', expires_in: 14000 } };
+      }
+      return { ok: false, status: 404 };
+    });
+    a.tw.tok = { access: 'A1', refresh: 'R1', expiresAt: 0 }; a.tw.clientId = 'c';
+    const results = await Promise.all([a.tw.refresh(), a.tw.refresh(), a.tw.refresh()]);
+    assert.deepStrictEqual(results, [true, true, true], 'all three callers get the renewed login');
+    assert.strictEqual(a.calls(), 1, 'only one renewal was sent to Twitch');
+    assert.strictEqual(a.tw.tok.refresh, 'R2');
+
+    // the internet isn't up yet when the app starts: keep the login, don't log out
+    const b = mk(async () => ({ ok: false, status: 0, error: 'getaddrinfo ENOTFOUND' }));
+    b.setSaved({ access: 'A1', refresh: 'R1', expiresAt: Date.now() + 1000 });
+    assert.strictEqual(await b.tw.load('c'), 'offline');
+
+    // Twitch says the login is really gone
+    const c = mk(async (o) => o.url.endsWith('/validate') ? { ok: false, status: 401 } : { ok: false, status: 400, data: { message: 'Invalid refresh token' } });
+    c.setSaved({ access: 'A1', refresh: 'R1', expiresAt: 0 });
+    let expired = 0; c.tw.on('loginExpired', () => expired++);
+    assert.strictEqual(await c.tw.load('c'), 'invalid');
+    assert.strictEqual(expired, 1);
+
+    // renewal hiccups once, then works
+    let n = 0;
+    const d = mk(async (o) => {
+      if (o.url.endsWith('/validate')) return { ok: false, status: 401 };
+      if (o.url.endsWith('/oauth2/token')) return ++n === 1 ? { ok: false, status: 503 } : { ok: true, status: 200, data: { access_token: 'A3', refresh_token: 'R3', expires_in: 14000 } };
+      if (o.url.includes('/helix/users')) return { ok: true, status: 200, data: { data: [{ id: '1', login: 'me', display_name: 'Me' }] } };
+      return { ok: false, status: 404 };
+    });
+    d.setSaved({ access: 'A1', refresh: 'R1', expiresAt: 0 });
+    assert.strictEqual(await d.tw.load('c'), 'ok');
+    assert.strictEqual(d.tw.tok.refresh, 'R3');
+  } finally { global.IRC = oldIRC; }
+});
+
+test('settings survive locked files and broken saves', () => {
+  delete require.cache[require.resolve('../src/main/store')];
+  const { Store } = require('../src/main/store');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-store-'));
+  const file = path.join(dir, 'settings.json');
+  const st = new Store(file);
+  st.set('settings.overlayPort', 18555); st.set('secrets', { twitchToken: { v: 'x' } });
+  assert(st.saveNow());
+  // antivirus locks the file for a moment
+  const realRename = fs.renameSync; let locks = 3;
+  fs.renameSync = (a, b) => { if (locks-- > 0) { const e = new Error('locked'); e.code = 'EPERM'; throw e; } return realRename(a, b); };
+  st.set('labels', [{ id: 'keep-me' }]);
+  try { assert(st.saveNow(), 'saved after the lock went away'); } finally { fs.renameSync = realRename; }
+  // locked the whole time: copies over instead
+  fs.renameSync = () => { const e = new Error('locked'); e.code = 'EBUSY'; throw e; };
+  st.set('eventWidgets', [{ id: 'w1' }]);
+  try { assert(st.saveNow(), 'saved by copying'); } finally { fs.renameSync = realRename; }
+  const again = new Store(file);
+  assert.strictEqual(again.get('settings.overlayPort'), 18555);
+  assert.strictEqual(again.get('labels')[0].id, 'keep-me');
+  assert.strictEqual(again.get('eventWidgets')[0].id, 'w1');
+  // a save that can't happen at all doesn't crash the app
+  let errors = 0; again.onError = () => errors++;
+  const realOpen = fs.openSync;
+  fs.openSync = () => { const e = new Error('disk full'); e.code = 'ENOSPC'; throw e; };
+  try { assert.strictEqual(again.saveNow(), false); } finally { fs.openSync = realOpen; clearTimeout(again.timer); }
+  assert.strictEqual(errors, 1);
+  // the settings file gets wiped (power cut): the backup brings everything back
+  fs.copyFileSync(file, file + '.bak');
+  fs.writeFileSync(file, '');
+  const rescued = new Store(file);
+  assert.strictEqual(rescued.get('settings.overlayPort'), 18555, 'loaded from backup');
+  assert(/recovered from backup/.test(rescued.loadStatus), rescued.loadStatus);
+  assert.deepStrictEqual(rescued.get('secrets'), { twitchToken: { v: 'x' } }, 'login kept');
+});
+
 test('giveaway entries, rules and winner picks', () => {
   const g = { keyword: '!enter', who: 'everyone', open: true, round: 1, removeWinners: true, entries: [], winners: [] };
   const m = (login, text, extra = {}) => ({ kind: 'chat', login, name: login, text, platform: 'twitch', ...extra });
