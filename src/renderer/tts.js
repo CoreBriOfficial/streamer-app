@@ -8,7 +8,7 @@
     showText: true, say: '{user} says: {message}',
     maxChars: 200, stripLinks: true, stripEmotes: true, maxRepeat: 3,
     banned: '', bannedMode: 'skip', // skip = don't read the message; bleep = drop just the word
-    skipCommand: '!skip',
+    skipCommand: '!skiptts', // not !skip: song request bots use that
     command: { enabled: true, name: '!tts', who: 'everyone', cooldown: 60, cost: 0, voice: '', twitch: true, kick: true },
     points: { voice: '' },
     alerts: { voice: '', read: 'message', minBits: 100, follow: false, sub: true, resub: true, gift: false, bits: true, raid: false, redeem: false }
@@ -43,6 +43,7 @@
     const T = settings(state);
     let t = String(input || '');
     t = t.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2060\ufeff]/g, ' '); // invisible characters
+    t = t.replace(/\[emote:\d+:([^\]\s]*)\]/g, (m, name) => (T.stripEmotes ? ' ' : ' ' + name + ' ')); // Kick emotes
     if (T.stripLinks) t = t.replace(/\b(?:https?:\/\/|www\.)\S+/gi, ' ').replace(/\b[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|gg|tv|io|ly|me|co|xyz|app|link|live|be|us|uk|ru|info)(?:\/\S*)?\b/gi, ' ');
     if (T.stripEmotes && opts.emotes) {
       t = t.split(/(\s+)/).filter(w => !opts.emotes.has(w)).join('');

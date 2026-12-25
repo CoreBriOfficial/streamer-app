@@ -33,10 +33,17 @@ function createTtsEngine({ BrowserWindow, getBase, dir, log = () => {}, lowPrior
     lowPriority(w);
     // The first time, this downloads the voice model (about 90 MB). After that it loads from this PC in a few seconds.
     const until = Date.now() + 15 * 60000;
+    let lastMove = Date.now(), lastProgress = -1;
     while (Date.now() < until && win === w && !w.isDestroyed()) {
       const s = await exec('window.__tts ? window.__tts.status() : null', 5000).catch(() => null);
       if (s) {
         status = { state: s.state, progress: s.progress || 0, error: s.error || '' };
+        if (status.progress !== lastProgress) { lastProgress = status.progress; lastMove = Date.now(); }
+        // Stuck with no download progress: give up on this mode instead of waiting forever.
+        if (s.state === 'loading' && Date.now() - lastMove > (coi ? 90000 : 180000)) {
+          status = { state: 'error', progress: 0, error: 'The voice download stopped moving. Check your internet and try again.' };
+          return false;
+        }
         if (s.state === 'ready') { log('tts', `voices ready (${s.threads} thread${s.threads === 1 ? '' : 's'})`); return true; }
         if (s.state === 'error') return false;
       }

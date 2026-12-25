@@ -544,8 +544,12 @@ test('Text to Speech: cleaning, the command, cooldowns and alerts', () => {
   assert.strictEqual(TK.command(T, msg('!tts hi', { platform: 'kick', login: 'kick:sam' }), new Map()).key, 'kick:sam');
   assert.strictEqual(TK.command({ ...T, command: { ...T.command, enabled: false } }, msg('!tts hi'), new Map()), null);
   // skip is for mods only
-  assert.strictEqual(TK.isSkip(T, msg('!skip')), false);
-  assert.strictEqual(TK.isSkip(T, msg('!skip', { isMod: true })), true);
+  assert.strictEqual(TK.isSkip(T, msg('!skiptts')), false);
+  assert.strictEqual(TK.isSkip(T, msg('!skiptts', { isMod: true })), true);
+  assert.strictEqual(TK.isSkip(T, msg('!skip', { isMod: true })), false, 'song request !skip is left alone');
+  // Kick emote codes are never read as text
+  assert.strictEqual(TK.clean('hi [emote:37226:KEKLEO] chat', T).text, 'hi chat');
+  assert.strictEqual(TK.clean('hi [emote:37226:KEKLEO] chat', { ...T, stripEmotes: false }).text, 'hi KEKLEO chat');
   // how it's read
   assert.strictEqual(TK.sayLine(T, 'Sam', 'hi'), 'Sam says: hi');
   assert.strictEqual(TK.sayLine({ ...T, say: '' }, 'Sam', 'hi'), 'hi');

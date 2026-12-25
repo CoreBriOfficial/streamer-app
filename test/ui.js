@@ -423,6 +423,8 @@ let reportTo = null;
   await say('nightowl', '!tts again please');
   await page.waitForTimeout(150);
   check(await page.evaluate(() => App.chat.some(m => m.self && /@nightowl you can use !tts again in \d+s/.test(m.text))), 'per-viewer cooldown with a reply');
+  await say('nightowl', '!tts spam'); await say('nightowl', '!tts spam'); await page.waitForTimeout(150);
+  check(await page.evaluate(() => App.chat.filter(m => m.self && /@nightowl you can use !tts again/.test(m.text)).length === 1), 'spamming the command gets one reply, not many');
   await page.evaluate(() => { App.S.tts.banned = 'meanword'; });
   await say('pixelpal', '!tts you are a meanword');
   await page.waitForTimeout(150);
@@ -431,6 +433,9 @@ let reportTo = null;
   await say('viewer_one', '!tts pay up');
   await page.waitForTimeout(150);
   check(await page.evaluate(() => App.chat.some(m => m.self && /@viewer_one !tts costs 5,000 Hearth Points/.test(m.text))), 'Hearth Points cost is checked');
+  await say('mod_mia', '!tts mods talk free', { isMod: true });
+  await page.waitForTimeout(250);
+  check(await page.evaluate(() => window.__spoken.some(s => /mods talk free/.test(s.text))), 'mods never pay for TTS');
   await page.evaluate(() => { App.S.tts.command.cost = 0; });
   // Kick works too
   await page.evaluate(() => App.onChat({ kind: 'chat', id: 'ttsk', login: 'kick:kickfan', name: 'KickFan', badges: {}, text: '!tts hi from kick', pieces: [{ type: 'text', text: '!tts hi from kick' }], platform: 'kick', time: Date.now() }));
@@ -459,10 +464,13 @@ let reportTo = null;
   await page.waitForTimeout(200);
   check(await page.evaluate(() => App.queue.some(q => q.redemptionId === 'x2')), 'blocked redeems wait in the queue for a refund');
   // skip and clear reach the overlay
-  await say('mod_mia', '!skip', { isMod: true });
-  await say('pixelpal', '!skip');
+  await say('mod_mia', '!skiptts', { isMod: true });
+  await say('pixelpal', '!skiptts');
   await page.waitForTimeout(1300);
   check(await page.evaluate(() => window.__logs.filter(l => /skipped the message/.test(l.text)).length === 1), 'only mods can !skip');
+  await page.evaluate(() => { App.S.commands.push({ id: 'cx', name: '!tts', aliases: [], reply: 'old tts command', perm: 'everyone', userCd: 0, globalCd: 0, enabled: true }); App.rerender(); });
+  check(await page.locator('.warn:has-text("also a custom command")').count() === 1, 'warns when !tts is also a custom command');
+  await page.evaluate(() => { App.S.commands = App.S.commands.filter(c => c.id !== 'cx'); App.rerender(); });
   await page.evaluate(() => { document.getElementById('main').scrollTop = 0; });
   await page.screenshot({ path: path.join(OUT, '46-tts-page.png'), fullPage: true });
   // test box

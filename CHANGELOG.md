@@ -26,7 +26,7 @@
 - Channel point rewards can read the viewer's message out loud. Create a TTS reward in one click, or link any reward in Channel points.
 - Alerts can be read out loud: resub messages, cheer messages and redeem text, or the alert text too. Turn it on per alert type, with a minimum for bits.
 - Safety filter for every message: blocked words, no links, no emote names, a length limit and no long repeated letters.
-- TTS queue with pause, skip and clear, plus a `!skip` command for mods.
+- TTS queue with pause, skip and clear, plus a `!skiptts` command for mods (it doesn't clash with song request `!skip`).
 - Spoken messages play through the Alerts OBS source, in order with alerts, and can show the message on screen while it's read.
 - The session log now records login checks and renewals, settings saves, the OBS overlay server starting, and points payouts.
 

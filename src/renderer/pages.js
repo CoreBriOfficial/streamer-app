@@ -803,12 +803,21 @@ Object.assign(App.actions, {
   // Adds the "who's in chat" permission without logging out.
   async ptsPermission() {
     const P = App.pages['pro-points'], tw = App.tw;
+    const before = { tok: tw.tok, user: tw.user, scopes: tw.scopes };
     let dev;
     try { dev = await tw.startLogin(); } catch (e) { return App.toast(e.message, true); }
     P.perm = `<div class="muted">Your code</div><div class="code-big">${esc(dev.user_code)}</div><div class="muted">Twitch opened in your browser. Check the code matches and press <b>Authorize</b>. This continues by itself.</div>`;
     App.rerender(); api.open(dev.verification_uri);
     try {
       await tw.pollLogin(dev, () => false);
+      if (before.user && tw.user && tw.user.id !== before.user.id) {
+        // Approved with another Twitch account: keep using the channel you're logged in with.
+        const other = tw.user.login;
+        tw.tok = before.tok; tw.user = before.user; tw.scopes = before.scopes;
+        await api.setSecret('twitchToken', before.tok);
+        P.perm = null; App.rerender();
+        return App.toast(`That was the Twitch account "${other}". Log in to Twitch in your browser as ${before.user.login} and try again.`, true);
+      }
       P.perm = null; App.pointsNoScope = false;
       App.log('login', 'added the who-is-in-chat permission');
       App.toast('Done! Lurkers on Twitch now earn points too.');
@@ -1367,7 +1376,8 @@ App.pages['pro-tts'] = {
         <div class="muted" style="margin:-4px 0 8px">${App.pointsOn() ? `0 makes it free. Viewers earn ${esc(pointsName)} on the <a href="#" data-page="pro-points">${esc(pointsName)}</a> page.` : `Turn on <a href="#" data-page="pro-points">Hearth Points</a> to charge points for it. Until then it's free.`} Mods and you never wait or pay.</div>
         <div class="g2">${chk(tp + '.command.twitch', C.twitch !== false, PF_ICON.twitch + 'Works in Twitch chat')}${chk(tp + '.command.kick', C.kick !== false, PF_ICON.kick + 'Works in Kick chat')}</div>
         ${sel(tp + '.command.voice', C.voice, 'Voice', ttsVoiceOpts(true))}
-        ${inp(tp + '.skipCommand', T.skipCommand, 'Skip command for mods', 'maxlength="24" placeholder="!skip"')}
+        ${inp(tp + '.skipCommand', T.skipCommand, 'Skip command for mods', 'maxlength="24" placeholder="!skiptts"')}
+        ${this.clashes(T).map(t => `<div class="warn small" style="margin-top:6px">⚠ ${esc(t)}</div>`).join('')}
       </section>
       <section class="card grow1"><h2>Channel points</h2>
         <div class="muted" style="margin-bottom:8px">Viewers redeem a reward and type their message. It's read out loud and marked done. Messages the filter blocks wait in your redeem queue so you can refund them.</div>
@@ -1393,6 +1403,18 @@ App.pages['pro-tts'] = {
         ${sel(tp + '.bannedMode', T.bannedMode, 'When a message has a blocked word', [['skip', 'Don\'t read the message'], ['bleep', 'Read it without the word']])}
       </section>
     </div>`;
+  },
+  // The TTS commands should not also be one of your other commands.
+  clashes(T) {
+    const out = [], names = [[String(T.command.name || '').toLowerCase(), 'TTS command'], [String(T.skipCommand || '').toLowerCase(), 'Skip command']];
+    for (const [n, what] of names) {
+      if (!n) continue;
+      const c = (App.S.commands || []).find(x => x.enabled !== false && (String(x.name).toLowerCase() === n || (x.aliases || []).some(y => String(y).toLowerCase() === n)));
+      if (c) out.push(`Your ${what} ${n} is also a custom command on the Commands page, so both will answer.`);
+      const r = (((App.S.points || {}).rewards) || []).find(x => x && x.enabled !== false && String(x.command || '').toLowerCase() === n);
+      if (r && App.pointsOn()) out.push(`Your ${what} ${n} is also the "${r.name}" Hearth Points reward, so both will run.`);
+    }
+    return out;
   },
   engineHtml() {
     const T = TtsKit.settings(App.S.tts), e = App.ttsEngine || {};
@@ -1431,7 +1453,7 @@ App.pages['pro-tts'] = {
     el.innerHTML = this.engineHtml(); this.mount();
   },
   onBind(key, v, type) {
-    if (type === 'change' && /^tts\.(enabled|command\.(enabled|name)|paused)$/.test(key)) App.rerender();
+    if (type === 'change' && /^tts\.(enabled|command\.(enabled|name)|paused|skipCommand)$/.test(key)) App.rerender();
     if (/^tts\.(speed|volume)$/.test(key)) { const lab = document.querySelector(`[data-bind="${key}"]`); if (lab && lab.parentElement.firstChild) lab.parentElement.firstChild.textContent = key === 'tts.speed' ? `Speed (${Number(v).toFixed(2)}×)` : `Volume (${Math.round(v * 100)}%)`; }
     if (key === 'tts.paused' && !v) App.ttsPump();
   }

@@ -396,7 +396,7 @@ const App = {
     this.logChatLine(m);
     this.chat.push(m); if (this.chat.length > 300) this.chat.shift();
     const st = this.S.stats.chatters; st[m.login] = (st[m.login] || 0) + 1;
-    if (m.bits) this.onEvent({ kind: 'bits', user: m.name, amount: m.bits, message: m.text, fromChat: true });
+    if (m.bits) this.onEvent({ kind: 'bits', user: m.name, login: m.login, amount: m.bits, message: m.text, fromChat: true });
     if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
     this.call('onChat', m);
     const entry = GiveawayKit.handle(this.S.giveaway, m);
@@ -496,7 +496,7 @@ const App = {
     if (r.action === 'pack') this.openPackFor(a.user, a.platform === 'kick' ? 'kick:' + String(a.login).replace(/^kick:/, '') : a.login);
     else {
       const src = this.alertSource(a.platform);
-      api.emit('alerts', { kind: 'redeem', platform: a.platform, text: fill(r.text || '{user} redeemed {reward}', { user: a.user, reward: r.name, input: a.input }), sub: a.input || '', duration: 5, volume: 0.8, sound: r.sound || '', image: '', video: '', style: src.style || this.S.alerts.style });
+      this.emitAlert({ kind: 'redeem', platform: a.platform, text: fill(r.text || '{user} redeemed {reward}', { user: a.user, reward: r.name, input: a.input }), sub: a.input || '', duration: 5, volume: 0.8, sound: r.sound || '', image: '', video: '', style: src.style || this.S.alerts.style });
     }
     this.recordRecent({ kind: 'redeem', user: a.user, reward: r.name, platform: a.platform, time: Date.now() });
   },
@@ -574,6 +574,9 @@ const App = {
     });
   },
 
+  // Alerts wait their turn behind spoken messages when TTS is on.
+  emitAlert(payload) { if (this.ttsOn()) this.ttsOut(() => api.emit('alerts', payload)); else api.emit('alerts', payload); },
+
   // ---------- Text to Speech (Pro) ----------
   // TTS works once the streamer has downloaded the voices on the TTS page (never downloads on its own).
   ttsOn() { const T = this.S.tts || {}; return this.isPro() && T.enabled !== false && !!T.downloaded; },
@@ -590,6 +593,7 @@ const App = {
     const poll = setInterval(async () => { this.ttsEngine = await api.ttsStatus(); this.call('onTtsEngine'); }, 700);
     try {
       this.ttsEngine = await api.ttsLoad();
+      if (this.ttsEngine.state === 'ready') this.ttsLastUse = Date.now();
       if (this.ttsEngine.state === 'ready' && !(this.S.tts || {}).downloaded) await this.save('tts.downloaded', true);
       this.log('tts', 'voices ' + this.ttsEngine.state + (this.ttsEngine.error ? ': ' + this.ttsEngine.error : ''));
     } finally { clearInterval(poll); this.ttsLoading = false; this.call('onTtsEngine'); }
@@ -672,6 +676,11 @@ const App = {
   },
   ttsReply(m, text) {
     if (!text) return;
+    // One reply per viewer every 30 seconds, so spamming the command can't make the bot spam chat.
+    const k = (m.platform || 'twitch') + ':' + m.login, now = Date.now();
+    this.ttsReplied = this.ttsReplied || new Map();
+    if (!m.self && now - (this.ttsReplied.get(k) || 0) < 30000) return;
+    this.ttsReplied.set(k, now);
     if (m.platform === 'kick') this.systemLine('Kick · ' + text, '🔊');
     else if (!m.self) this.sayAsBot(text);
     else this.toast(text, true);
@@ -691,7 +700,7 @@ const App = {
     const c = TtsKit.clean(r.text, T, { emotes: T.stripEmotes ? this.emotes : null });
     if (!c.ok) return this.ttsReply(m, c.reason === 'banned' ? `@${m.name} that message can't be read out loud.` : '');
     const plat = m.platform === 'kick' ? 'kick' : 'twitch';
-    if (r.cost && this.pointsOn() && !(m.isBroadcaster || m.self)) {
+    if (r.cost && this.pointsOn() && !(m.isBroadcaster || m.isMod || m.self)) {
       const P = this.S.points, u = (P.users || {})[PointsKit.keyOf(plat, m.login)];
       const have = Math.floor((u && u.p) || 0);
       if (have < r.cost) return this.ttsReply(m, `@${m.name} ${name} costs ${PointsKit.fmt(r.cost)} ${P.name || 'Hearth Points'}. You have ${PointsKit.fmt(have)}.`);
@@ -718,7 +727,7 @@ const App = {
     else if (link.action === 'tts') handled = this.ttsRedeem(ev);
     else if (link.action === 'sound') {
       const a = this.S.alerts.redeem;
-      if (link.sound) api.emit('alerts', { kind: 'sound', soundOnly: true, sound: link.sound, volume: a.volume });
+      if (link.sound) this.emitAlert({ kind: 'sound', soundOnly: true, sound: link.sound, volume: a.volume });
       handled = true;
     } else if (link.action === 'highlight') {
       api.emit('chat', { type: 'highlight', user: ev.user, text: ev.input || ev.reward });
