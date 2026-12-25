@@ -1,5 +1,5 @@
 'use strict';
-/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit, GiveawayKit, PF_ICON, EmoteKit, EventsKit, LabelsKit, PointsKit */
+/* global App, api, esc, fill, uid, $, $$, THEMES, contrast, BotKit, GiveawayKit, PF_ICON, EmoteKit, EventsKit, LabelsKit, PointsKit, TtsKit */
 
 const chk = (bind, on, label) => `<label class="chk"><input type="checkbox" data-bind="${bind}" ${on ? 'checked' : ''}>${label}</label>`;
 const inp = (bind, val, label, extra = '') => `<label class="f">${label}<input class="i" data-bind="${bind}" value="${esc(val)}" ${extra}></label>`;
@@ -381,7 +381,7 @@ App.pages.points = {
     if (this.err) return head + `<section class="card gold"><b class="warn">Channel points aren't available</b><div class="muted">${esc(this.err)}</div></section>`;
     if (!this.rewards) return head + `<div class="empty">Loading rewards from Twitch…</div>`;
     const links = App.S.rewardLinks;
-    const act = (id) => ({ pack: 'Pack Opener', alert: 'Screen alert', sound: 'Sound only', highlight: 'Chat overlay', none: 'Nothing (queue)' }[(links[id] || {}).action || 'alert']);
+    const act = (id) => ({ pack: 'Pack Opener', alert: 'Screen alert', sound: 'Sound only', highlight: 'Chat overlay', tts: 'Text to Speech', none: 'Nothing (queue)' }[(links[id] || {}).action || 'alert']);
     const rows = this.rewards.map(r => `<tr class="${r.id === this.selId ? 'sel' : ''}" data-act="rwSel" data-id="${r.id}"><td><span class="dot" style="background:${esc(r.background_color)}"></span> <b>${esc(r.title)}</b>${this.manageable.has(r.id) ? '' : ' <span class="muted">(made on Twitch)</span>'}</td><td>${r.cost}</td><td>${act(r.id)}</td><td>${(links[r.id] || {}).auto ? 'Auto done' : 'To queue'}</td><td>${r.is_paused ? '<span class="warn">❚❚ Paused</span>' : r.is_enabled ? '<span class="ok">● Live</span>' : '<span class="muted">○ Off</span>'}</td></tr>`).join('');
     return head + `<div class="row"><div class="col grow2"><div style="overflow-x:auto"><table class="t"><thead><tr><th style="width:34%">Reward</th><th style="width:10%">Cost</th><th style="width:22%">Linked to</th><th style="width:16%">After redeem</th><th style="width:18%">Status</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="muted">No rewards yet. Click New reward.</td></tr>'}</tbody></table></div>
       <div class="muted">Twitch lets this app change only rewards it created. Rewards made on Twitch can still trigger widgets, but you change them on Twitch.</div></div>
@@ -402,8 +402,9 @@ App.pages.points = {
       <label class="f">Description viewers see<input class="i" id="rPrompt" value="${esc(r.prompt)}" maxlength="200" ${dis}></label>
       <label class="chk"><input type="checkbox" id="rInput" ${r.is_user_input_required ? 'checked' : ''} ${dis}>Viewer types a message</label>
       <div class="card accent" style="padding:12px">
-        <label class="f">When redeemed, trigger<select class="i" id="rAction">${[['pack', 'Pack Opener (widget)'], ['alert', 'Screen alert'], ['sound', 'Sound only'], ['highlight', 'Chat overlay highlight'], ['none', 'Nothing, just queue it']].map(([v, t]) => `<option value="${v}" ${link.action === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label class="f">When redeemed, trigger<select class="i" id="rAction">${[['pack', 'Pack Opener (widget)'], ['alert', 'Screen alert'], ['sound', 'Sound only'], ['highlight', 'Chat overlay highlight'], ...(App.isPro() || link.action === 'tts' ? [['tts', 'Read the message out loud (TTS · Pro)']] : []), ['none', 'Nothing, just queue it']].map(([v, t]) => `<option value="${v}" ${link.action === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <div id="rSoundRow" class="${link.action === 'sound' ? '' : 'hidden'} btns"><span class="small">${link.sound ? esc(link.sound.replace(/^\w+_/, '')) : 'No sound picked'}</span><button class="btn sm fill" data-act="rwSound">Pick sound</button></div>
+        <div id="rTtsRow" class="${link.action === 'tts' ? '' : 'hidden'} muted small">Turn on “Viewer types a message” so viewers can type what to read. Voice and filter: <a href="#" data-page="pro-tts">Text to Speech</a>.${(App.S.tts || {}).downloaded ? '' : ' <b class="warn">Download the HD voices there first.</b>'}</div>
         <label class="chk"><input type="radio" name="rAuto" value="1" ${link.auto ? 'checked' : ''}>Mark done automatically</label>
         <label class="chk"><input type="radio" name="rAuto" value="0" ${link.auto ? '' : 'checked'}>Send to my queue to approve</label>
       </div>
@@ -428,7 +429,7 @@ App.pages.points = {
   },
   mount(main) {
     if (!this.rewards && !this.err) this.load();
-    const a = $('#rAction', main); if (a) a.addEventListener('change', () => $('#rSoundRow').classList.toggle('hidden', a.value !== 'sound'));
+    const a = $('#rAction', main); if (a) a.addEventListener('change', () => { $('#rSoundRow').classList.toggle('hidden', a.value !== 'sound'); $('#rTtsRow').classList.toggle('hidden', a.value !== 'tts'); });
   },
   onQueue() { const q = $('#ptQueue'); if (q) q.innerHTML = queueList(); }
 };
@@ -691,7 +692,8 @@ function alertRows(prefix, A, types, platform) {
           <button class="${video ? '' : 'on'}" data-act="alertMediaType" data-p="${p}" data-t="image">Picture + sound</button>
           <button class="${video ? 'on' : ''}" data-act="alertMediaType" data-p="${p}" data-t="video">Video with sound</button></div>
         ${video ? file('video', '▶', 'Add video') : file('image', '🖼', 'Add picture') + file('sound', '♪', 'Add sound')}
-        <label class="vol" title="Volume">🔊<input type="range" min="0" max="1" step="0.05" data-bind="${p}.volume" value="${a.volume}" aria-label="${l} volume"></label></div>
+        <label class="vol" title="Volume">🔊<input type="range" min="0" max="1" step="0.05" data-bind="${p}.volume" value="${a.volume}" aria-label="${l} volume"></label>
+        <label class="chk tts-chk" title="${App.isPro() ? 'Reads it out loud with Text to Speech. Settings: Pro › Text to Speech.' : 'Text to Speech is a Pro feature.'}"><input type="checkbox" data-bind="tts.alerts.${k}" ${(App.S.tts && App.S.tts.alerts || {})[k] ? 'checked' : ''} ${App.isPro() ? '' : 'disabled'}>Read out loud <span class="tag pro">PRO</span></label></div>
     </div>`;
   }).join('') + `<div class="muted" style="margin-top:8px">Pictures can be PNG, JPG, WEBP or animated GIF. Videos can be MP4 or WEBM (WEBM can have a see-through background) and play with their own sound.</div>`;
 }
@@ -1328,4 +1330,157 @@ Object.assign(App.actions, {
     App.rerender();
   },
   async changeClientIdSettings() { if (confirm('Changing the Client ID logs you out. Continue?')) { await App.tw.logout(); App.renderSetup(); } }
+});
+
+// ====================== PRO › TEXT TO SPEECH ======================
+const ttsVoiceOpts = (withDefault) => [...(withDefault ? [['', 'Same as the main voice']] : []), ...TtsKit.VOICES.map(([id, n, d]) => [id, `${n} · ${d}`])];
+const TTS_STATE = { waiting: 'Waiting (paused)', queued: 'In line', making: 'Making the voice…', sent: 'Sent to OBS', playing: '🔊 Reading now' };
+App.pages['pro-tts'] = {
+  testText: 'Thanks for hanging out in the stream, chat!', testVoice: '', creating: false,
+  render() {
+    const T = TtsKit.settings(App.S.tts), tp = 'tts';
+    const head = `<div class="head"><div><h1>Text to Speech (TTS) <span class="tag pro">PRO</span></h1><div class="sub">Viewers' messages read out loud on stream with natural HD voices. Use it with channel points, a chat command, and your alerts.</div></div>
+      <label class="chk big"><input type="checkbox" data-bind="tts.enabled" ${T.enabled !== false ? 'checked' : ''}><b>${T.enabled !== false ? 'On' : 'Off'}</b></label></div>`;
+    if (!App.isPro()) return head + proLocked('Text to Speech');
+    const num = (k, v, l, extra = '') => `<label class="f">${l}<input class="i" type="number" min="0" data-bind="${tp}.${k}" value="${esc(v)}" ${extra}></label>`;
+    const C = T.command, A = T.alerts;
+    const linked = Object.entries(App.S.rewardLinks || {}).filter(([, l]) => l.action === 'tts').map(([id]) => ((App.pages.points.rewards || []).find(r => r.id === id) || {}).title || null);
+    const pointsName = (App.S.points && App.S.points.name) || 'Hearth Points';
+    return head + proBanner() + `<section class="card accent" id="ttsEngine">${this.engineHtml()}</section>
+    <div class="row">
+      <section class="card grow1"><h2>Voice</h2>
+        ${sel(tp + '.voice', T.voice, 'Main voice', ttsVoiceOpts(false))}
+        <div class="g2"><label class="f">Speed (${Number(T.speed).toFixed(2)}×)<input type="range" min="0.7" max="1.5" step="0.05" data-bind="${tp}.speed" data-live value="${T.speed}"></label>
+          <label class="f">Volume (${Math.round(T.volume * 100)}%)<input type="range" min="0" max="1" step="0.05" data-bind="${tp}.volume" data-live value="${T.volume}"></label></div>
+        ${inp(tp + '.say', T.say, 'How messages are read', 'placeholder="{user} says: {message}"')}
+        <div class="muted" style="margin:-4px 0 8px">Use {user} and {message}. Leave out {user} to read only the message.</div>
+        ${chk(tp + '.showText', T.showText !== false, 'Show the message on screen while it\'s read')}
+        <div class="muted" style="margin-top:6px">TTS plays through your <b>Alerts</b> OBS source (Widgets › Alerts & chat), after any alert that's already showing. No extra OBS source needed.</div>
+      </section>
+      <section class="card grow1" id="ttsQueue">${this.queueHtml()}</section>
+    </div>
+    <div class="row">
+      <section class="card grow1"><div class="card-head"><h2>Chat command</h2>${chk(tp + '.command.enabled', C.enabled, 'On')}</div>
+        <div class="muted" style="margin-bottom:8px">Viewers type the command and their message, like <code>${esc(C.name || '!tts')} hello chat</code>.</div>
+        <div class="g2">${inp(tp + '.command.name', C.name, 'Command', 'maxlength="24"')}${sel(tp + '.command.who', C.who, 'Who can use it', [['everyone', 'Everyone'], ['subs', 'Subscribers, VIPs and mods'], ['vips', 'VIPs and mods'], ['mods', 'Mods only']])}
+          ${num('command.cooldown', C.cooldown, 'Cooldown per viewer (seconds)')}${num('command.cost', C.cost, `Cost in ${esc(pointsName)}`)}</div>
+        <div class="muted" style="margin:-4px 0 8px">${App.pointsOn() ? `0 makes it free. Viewers earn ${esc(pointsName)} on the <a href="#" data-page="pro-points">${esc(pointsName)}</a> page.` : `Turn on <a href="#" data-page="pro-points">Hearth Points</a> to charge points for it. Until then it's free.`} Mods and you never wait or pay.</div>
+        <div class="g2">${chk(tp + '.command.twitch', C.twitch !== false, PF_ICON.twitch + 'Works in Twitch chat')}${chk(tp + '.command.kick', C.kick !== false, PF_ICON.kick + 'Works in Kick chat')}</div>
+        ${sel(tp + '.command.voice', C.voice, 'Voice', ttsVoiceOpts(true))}
+        ${inp(tp + '.skipCommand', T.skipCommand, 'Skip command for mods', 'maxlength="24" placeholder="!skip"')}
+      </section>
+      <section class="card grow1"><h2>Channel points</h2>
+        <div class="muted" style="margin-bottom:8px">Viewers redeem a reward and type their message. It's read out loud and marked done. Messages the filter blocks wait in your redeem queue so you can refund them.</div>
+        ${linked.length ? `<div class="col" style="gap:6px;margin-bottom:8px">${linked.map(t => `<div class="item"><span class="dot" style="background:var(--accent)"></span><div class="grow small"><b>${esc(t || 'A reward')}</b> reads messages out loud</div></div>`).join('')}</div>` : '<div class="empty" style="margin-bottom:8px">No reward reads messages yet.</div>'}
+        <div class="g2"><label class="f">Cost<input class="i" type="number" min="1" id="ttsRwCost" value="500"></label><div class="f" style="justify-content:flex-end"><button class="btn primary" data-act="ttsCreateReward" ${this.creating ? 'disabled' : ''}>${this.creating ? 'Creating…' : 'Create a TTS reward on Twitch'}</button></div></div>
+        <div class="muted" style="margin:6px 0 8px">Or link a reward you already have: <a href="#" data-page="points">Channel points</a> › pick the reward › When redeemed › <b>Read the message out loud</b>. Needs Twitch Affiliate or Partner.</div>
+        ${sel(tp + '.points.voice', T.points.voice, 'Voice', ttsVoiceOpts(true))}
+      </section>
+    </div>
+    <div class="row">
+      <section class="card grow1"><h2>Read alerts out loud</h2>
+        <div class="muted" style="margin-bottom:8px">Reads after the alert's sound, while the alert is on screen. The alert also has to be on in <a href="#" data-page="widgets">Widgets</a>.</div>
+        <div class="g2">${TtsKit.ALERT_KINDS.map(([k, l]) => chk(`${tp}.alerts.${k}`, !!A[k], l)).join('')}</div>
+        <div class="g2">${sel(tp + '.alerts.read', A.read, 'What to read', [['message', 'Only the viewer\'s message'], ['both', 'The alert text and their message']])}${num('alerts.minBits', A.minBits, 'Read cheer messages from (bits)')}</div>
+        <div class="muted" style="margin:-4px 0 8px">Messages come from resubs, cheers and redeems. Follows, gift subs and raids have no message, so they're only read with “The alert text and their message”.</div>
+        ${sel(tp + '.alerts.voice', A.voice, 'Voice', ttsVoiceOpts(true))}
+      </section>
+      <section class="card grow1"><h2>Safety filter</h2>
+        <div class="muted" style="margin-bottom:8px">Every message goes through this before it's read: commands, channel points and alerts.</div>
+        <div class="g2">${num('maxChars', T.maxChars, 'Longest message (characters)', 'min="20" max="500"')}${num('maxRepeat', T.maxRepeat, 'Same letter in a row, at most', 'min="1" max="10"')}</div>
+        <div class="g2">${chk(tp + '.stripLinks', T.stripLinks, 'Don\'t read links')}${chk(tp + '.stripEmotes', T.stripEmotes, 'Don\'t read emote names')}</div>
+        <label class="f">Blocked words<textarea class="i" rows="3" data-bind="${tp}.banned" placeholder="One per line, or split with commas">${esc(T.banned)}</textarea></label>
+        ${sel(tp + '.bannedMode', T.bannedMode, 'When a message has a blocked word', [['skip', 'Don\'t read the message'], ['bleep', 'Read it without the word']])}
+      </section>
+    </div>`;
+  },
+  engineHtml() {
+    const T = TtsKit.settings(App.S.tts), e = App.ttsEngine || {};
+    const loading = App.ttsLoading || e.state === 'loading';
+    let status;
+    if (loading) status = `<div class="card-head"><h2>Getting the HD voices ready…</h2><b>${e.progress || 0}%</b></div><div class="meter"><span style="width:${Math.max(3, e.progress || 0)}%"></span></div><div class="muted">${T.downloaded ? 'Loading them from your PC.' : 'Downloading once (about 90 MB). Keep the app open. Next time they load from your PC in a few seconds.'}</div>`;
+    else if (e.state === 'error') status = `<div class="card-head"><h2 class="bad">The voices couldn't start</h2><button class="btn primary" data-act="ttsDownload">Try again</button></div><div class="muted">${esc(e.error || 'Unknown problem')}</div>`;
+    else if (!T.downloaded) status = `<div class="card-head"><h2>HD voices</h2><button class="btn primary" data-act="ttsDownload">Download HD voices</button></div><div class="muted">A one-time download of about 90 MB. The voices run on your PC: nothing is sent to a server, and there's no cost per message. TTS starts working once they're downloaded.</div>`;
+    else status = `<div class="card-head"><h2>HD voices</h2>${e.state === 'ready' ? '<span class="ok">● Ready</span>' : '<span class="muted">○ Resting. They start for the next message.</span>'}</div>`;
+    const ready = T.downloaded && !loading && e.state !== 'error';
+    return status + (ready ? `<div class="tts-test"><textarea class="i" id="ttsTestText" rows="2" maxlength="300" aria-label="Text to hear">${esc(this.testText)}</textarea>
+      <div class="btns"><select class="i" id="ttsTestVoice" aria-label="Voice">${ttsVoiceOpts(true).map(([v, l]) => `<option value="${v}" ${v === this.testVoice ? 'selected' : ''}>${esc(v ? l : 'Main voice')}</option>`).join('')}</select>
+      <button class="btn fill" data-act="ttsTest" data-where="here">▶ Play here</button><button class="btn primary" data-act="ttsTest" data-where="stream">Send to stream</button></div></div>` : '');
+  },
+  queueHtml() {
+    const T = TtsKit.settings(App.S.tts), q = App.ttsQueue;
+    return `<div class="card-head"><h2>Queue · ${q.length}</h2><div class="btns">
+      <button class="btn sm ${T.paused ? 'gold' : ''}" data-act="ttsPause">${T.paused ? '▶ Resume' : '❚❚ Pause'}</button>
+      <button class="btn sm" data-act="ttsSkip">Skip current</button><button class="btn sm bad-soft" data-act="ttsClear">Clear</button></div></div>
+      ${T.paused ? '<div class="warn small" style="margin-bottom:6px">Paused. New messages wait here and alerts aren\'t read until you resume.</div>' : ''}
+      ${q.length ? `<div class="col" style="gap:6px">${q.slice(0, 30).map(i => `<div class="item"><div class="grow"><div class="small">${PF_ICON[i.platform] || ''}<b>${esc(i.user)}</b> ${esc(i.message)}</div><div class="muted">${TTS_STATE[i.state] || ''} · ${{ command: 'chat command', points: 'channel points', test: 'test' }[i.source] || ''}</div></div>
+        ${i.state === 'playing' ? `<button class="btn sm" data-act="ttsSkip">Skip</button>` : `<button class="icon-x" data-act="ttsRemove" data-id="${i.id}" aria-label="Remove">✕</button>`}</div>`).join('')}</div>`
+        : '<div class="empty">Nothing waiting. Messages from the chat command and channel points show up here.</div>'}`;
+  },
+  mount() {
+    if (!App.pages.points.rewards && !App.pages.points.err && App.tw.user) App.pages.points.load().then(() => { if (App.page === 'pro-tts' && !(document.activeElement && document.activeElement.matches('input, textarea, select'))) App.rerender(); });
+    const t = $('#ttsTestText'); if (t) t.addEventListener('input', () => { this.testText = t.value; });
+    const v = $('#ttsTestVoice'); if (v) v.addEventListener('change', () => { this.testVoice = v.value; });
+  },
+  onTts() { const el = $('#ttsQueue'); if (el) el.innerHTML = this.queueHtml(); },
+  onTtsEngine() {
+    const el = $('#ttsEngine');
+    if (!el) return;
+    const a = document.activeElement;
+    if (a && el.contains(a) && a.matches('input, textarea, select')) return; // don't wipe what's being typed
+    el.innerHTML = this.engineHtml(); this.mount();
+  },
+  onBind(key, v, type) {
+    if (type === 'change' && /^tts\.(enabled|command\.(enabled|name)|paused)$/.test(key)) App.rerender();
+    if (/^tts\.(speed|volume)$/.test(key)) { const lab = document.querySelector(`[data-bind="${key}"]`); if (lab && lab.parentElement.firstChild) lab.parentElement.firstChild.textContent = key === 'tts.speed' ? `Speed (${Number(v).toFixed(2)}×)` : `Volume (${Math.round(v * 100)}%)`; }
+    if (key === 'tts.paused' && !v) App.ttsPump();
+  }
+};
+Object.assign(App.actions, {
+  async ttsDownload() {
+    App.ttsEngine = { state: 'loading', progress: 0, error: '' };
+    App.pages['pro-tts'].onTtsEngine();
+    const r = await App.ttsLoad();
+    if (r.state === 'ready') App.toast('HD voices are ready.');
+    if (App.page === 'pro-tts') App.rerender();
+  },
+  async ttsTest(el) {
+    const P = App.pages['pro-tts'], T = TtsKit.settings(App.S.tts);
+    const text = String(($('#ttsTestText') || {}).value || '').trim();
+    if (!text) return App.toast('Type something to hear first.', true);
+    const voice = TtsKit.voiceOr(($('#ttsTestVoice') || {}).value || P.testVoice, T.voice);
+    if (el.dataset.where === 'stream') {
+      if (!App.ttsOn()) return App.toast('Turn Text to Speech on first (top right).', true);
+      App.ttsSay({ user: (App.tw.user || {}).name || 'You', message: text, platform: 'twitch', source: 'test', voice });
+      return App.toast('Sent. It plays in your Alerts source in OBS.');
+    }
+    el.disabled = true; const was = el.textContent; el.textContent = 'Making…';
+    try {
+      const r = await App.ttsMake(text, voice, 60000);
+      if (!r) return;
+      const base = (App.overlay && App.overlay.base) || (await api.overlayInfo()).base;
+      if (P.audio) P.audio.pause();
+      P.audio = new Audio(`${base}/tts-audio/${encodeURIComponent(r.file)}`);
+      P.audio.volume = Math.max(0, Math.min(1, T.volume));
+      P.audio.play().catch(() => {});
+    } finally { el.disabled = false; el.textContent = was; }
+  },
+  async ttsPause() { await App.save('tts.paused', !TtsKit.settings(App.S.tts).paused); if (!App.S.tts.paused) App.ttsPump(); App.rerender(); },
+  ttsSkip() { App.ttsSkip(); },
+  ttsClear() { App.ttsClear(); },
+  ttsRemove(el) { App.ttsRemove(el.dataset.id); },
+  async ttsCreateReward() {
+    const P = App.pages['pro-tts'];
+    const cost = Math.max(1, Number(($('#ttsRwCost') || {}).value) || 500);
+    P.creating = true; App.rerender();
+    try {
+      const r = await App.tw.createReward({ title: 'Text to Speech', cost, prompt: 'Type a message and it will be read out loud on stream.', is_user_input_required: true, is_enabled: true, background_color: '#E8743B' });
+      await App.save('rewardLinks.' + r.id, { action: 'tts', auto: true });
+      App.pages.points.rewards = null;
+      await App.pages.points.load();
+      App.toast('Created the “Text to Speech” reward on Twitch.');
+    } catch (e) {
+      App.toast(e.status === 403 ? 'Twitch only gives channel points to Affiliates and Partners.' : /DUPLICATE/i.test(e.message || '') ? 'You already have a reward called “Text to Speech”. Link it in Channel points instead.' : e.message, true);
+    } finally { P.creating = false; if (App.page === 'pro-tts') App.rerender(); }
+  }
 });

@@ -98,6 +98,8 @@ const DEFAULTS = {
     ],
     users: {}
   },
+  // Text to Speech (Pro › Text to Speech)
+  tts: require('../renderer/tts').DEFAULTS,
   giveaway: { keyword: '!enter', who: 'everyone', announce: true, removeWinners: true, open: false, round: 1, entries: [], winners: [] },
   stats: { chatters: {} }
 };

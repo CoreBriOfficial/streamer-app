@@ -13,7 +13,7 @@ const TYPES = {
 };
 const OVERLAYS = { chat: 'chat.html', alerts: 'alerts.html', packs: 'packs.html', events: 'events.html', labels: 'labels.html' };
 
-function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }) {
+function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {}, ttsDir = '', engineFile = '', onReport = () => {} }) {
   const clients = new Map(); // channel -> Set(res)  (OBS sources)
   const previews = new Map(); // channel -> Set(res)  (previews inside the app)
 
@@ -22,7 +22,7 @@ function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }
     res.end(body);
   }
 
-  function serveFile(res, file, req) {
+  function serveFile(res, file, req, headers = {}) {
     fs.readFile(file, (err, buf) => {
       if (err) return send(res, 404, 'text/plain', 'Not found');
       const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
@@ -34,7 +34,7 @@ function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }
         if (start >= buf.length || start > end) return send(res, 416, 'text/plain', 'Bad range', { 'Content-Range': `bytes */${buf.length}` });
         return send(res, 206, type, buf.subarray(start, end + 1), { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${buf.length}` });
       }
-      send(res, 200, type, buf, { 'Accept-Ranges': 'bytes' });
+      send(res, 200, type, buf, { 'Accept-Ranges': 'bytes', ...headers });
     });
   }
 
@@ -66,6 +66,19 @@ function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {} }
       const name = path.basename(decodeURIComponent(media[1]));
       if (!/^[\w.-]+$/.test(name)) return send(res, 400, 'text/plain', 'Bad name');
       return serveFile(res, path.join(mediaDir, name), req);
+    }
+
+    // Text to Speech: the hidden voice engine page, the spoken messages, and the overlay telling the app a message started or ended.
+    if (p === '/tts/engine.html' && engineFile) {
+      const iso = url.searchParams.get('coi') === '1' ? { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' } : {};
+      return serveFile(res, engineFile, null, iso);
+    }
+    const tts = p.match(/^\/tts-audio\/([\w-]+\.wav)$/);
+    if (tts && ttsDir) return serveFile(res, path.join(ttsDir, tts[1]), req);
+    if (p === '/report') {
+      const ch = url.searchParams.get('ch') || '', e = url.searchParams.get('e') || '', id = url.searchParams.get('id') || '';
+      if (/^[a-z]{1,20}$/.test(ch) && /^[a-z-]{1,20}$/.test(e) && /^[\w-]{0,60}$/.test(id)) { try { onReport({ ch, e, id }); } catch {} }
+      res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end();
     }
 
     const ev = p.match(/^\/events\/([a-z]+)$/);

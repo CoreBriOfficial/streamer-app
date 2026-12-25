@@ -64,6 +64,7 @@ const App = {
   overlay: {}, update: null, pages: {}, actions: {}, timers: [], loginCancelled: false,
   emotes: new Map(), emoteCounts: null,
   pointsActive: new Map(), pointsCooldowns: new Map(), pointsLast: Date.now(), pointsNoScope: false,
+  ttsQueue: [], ttsCooldowns: new Map(), ttsNowId: null, ttsEngine: { state: 'off', progress: 0, error: '' }, outChain: null, ttsLastUse: 0,
 
   // ---------- storage ----------
   async save(key, value) {
@@ -263,6 +264,7 @@ const App = {
     tw.refreshStream().catch(() => {});
     this.loadEmotes();
     this.timers.push(setInterval(() => this.pointsTick(), 30000));
+    this.ttsStart();
     this.timers.push(setInterval(() => this.loadEmotes(), 15 * 60000));
     this.timers.push(setInterval(() => tw.refreshStream().catch(() => {}), 60000));
     this.timers.push(setInterval(() => this.runTimers(), 30000));
@@ -273,7 +275,7 @@ const App = {
   },
 
   // ---------- layout ----------
-  PRO_NAV: [['pro-points', 'Hearth Points'], ['pro-widgets', 'Widgets'], ['pro-chat', 'Chat overlay'], ['pro-appearance', 'Appearance']],
+  PRO_NAV: [['pro-points', 'Hearth Points'], ['pro-tts', 'Text to Speech (TTS)'], ['pro-widgets', 'Widgets'], ['pro-chat', 'Chat overlay'], ['pro-appearance', 'Appearance']],
   isPro() { return !!(this.cfg && this.cfg.betaUnlocksPro) || !!(this.S && this.S.license && this.S.license.active); },
   NAV: [['dashboard', 'Dashboard'], ['live', 'Live'], ['commands', 'Commands'], ['chatoverlay', 'Chat overlay'], ['points', 'Channel points'], ['giveaways', 'Giveaways'], ['widgets', 'Widgets'], ['discord', 'Discord'], ['schedule', 'Schedule'], ['settings', 'Settings']],
 
@@ -394,12 +396,13 @@ const App = {
     this.logChatLine(m);
     this.chat.push(m); if (this.chat.length > 300) this.chat.shift();
     const st = this.S.stats.chatters; st[m.login] = (st[m.login] || 0) + 1;
-    if (m.bits) this.onEvent({ kind: 'bits', user: m.name, amount: m.bits, fromChat: true });
+    if (m.bits) this.onEvent({ kind: 'bits', user: m.name, amount: m.bits, message: m.text, fromChat: true });
     if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
     this.call('onChat', m);
     const entry = GiveawayKit.handle(this.S.giveaway, m);
     if (entry) { this.save('giveaway', this.S.giveaway); this.call('onEntry', entry); }
     this.pointsOnChat(m);
+    this.ttsOnChat(m);
     if (m.platform === 'kick') return; // replying on Kick isn't supported yet
     const reply = this.bot.handle(m);
     if (reply) this.sayAsBot(reply);
@@ -429,6 +432,7 @@ const App = {
     this.chat.push(m);
     if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
     this.call('onChat', m);
+    this.ttsOnChat(m);
     const reply = this.bot.handle(m);
     if (reply) setTimeout(() => this.sayAsBot(reply), 400);
   },
@@ -550,13 +554,160 @@ const App = {
     if (!a || (!a.enabled && !force)) return;
     if (!force && this.S.settings.onlyAlertWhenLive && !this.tw.stream.live) return;
     const video = a.mediaType === 'video';
-    api.emit('alerts', {
+    const payload = {
       kind: ev.kind, platform: ev.platform || 'twitch',
       text: fill(a.message, { user: ev.user, amount: ev.amount, months: ev.months, reward: ev.reward, input: ev.input }),
       sub: ev.input || ev.message || '', duration: a.duration, volume: a.volume,
       sound: video ? '' : a.sound, image: video ? '' : (a.image || ''), video: video ? (a.video || '') : '',
       style: src.style || this.S.alerts.style
+    };
+    if (!this.ttsOn()) return api.emit('alerts', payload);
+    // With TTS on, alerts go out in order with spoken messages, and can be read out loud themselves.
+    const T = TtsKit.settings(this.S.tts);
+    const line = T.paused ? '' : TtsKit.alertLine(T, ev, payload.text, { emotes: T.stripEmotes ? this.emotes : null });
+    this.ttsOut(async () => {
+      if (line) {
+        const r = await this.ttsMake(line, TtsKit.voiceOr(T.alerts.voice, T.voice), 15000);
+        if (r && r.file) payload.tts = { id: 'a' + uid(), file: r.file, seconds: r.seconds, volume: T.volume };
+      }
+      api.emit('alerts', payload);
     });
+  },
+
+  // ---------- Text to Speech (Pro) ----------
+  // TTS works once the streamer has downloaded the voices on the TTS page (never downloads on its own).
+  ttsOn() { const T = this.S.tts || {}; return this.isPro() && T.enabled !== false && !!T.downloaded; },
+  ttsStart() {
+    if (!api.ttsStatus) return;
+    api.onOverlayReport((r) => this.ttsReport(r));
+    // Get the voices ready shortly after start, so the first message isn't slow.
+    setTimeout(() => { if (this.ttsOn() && (this.S.tts || {}).downloaded) this.ttsLoad(); }, 15000);
+    this.timers.push(setInterval(() => this.ttsSweep(), 30000));
+  },
+  async ttsLoad() {
+    if (!api.ttsLoad || this.ttsLoading) return this.ttsEngine;
+    this.ttsLoading = true;
+    const poll = setInterval(async () => { this.ttsEngine = await api.ttsStatus(); this.call('onTtsEngine'); }, 700);
+    try {
+      this.ttsEngine = await api.ttsLoad();
+      if (this.ttsEngine.state === 'ready' && !(this.S.tts || {}).downloaded) await this.save('tts.downloaded', true);
+      this.log('tts', 'voices ' + this.ttsEngine.state + (this.ttsEngine.error ? ': ' + this.ttsEngine.error : ''));
+    } finally { clearInterval(poll); this.ttsLoading = false; this.call('onTtsEngine'); }
+    return this.ttsEngine;
+  },
+  // Runs alerts and spoken messages one after another, so nothing jumps the line.
+  ttsOut(fn) {
+    const run = () => Promise.resolve().then(fn).catch((e) => this.log('error', 'tts: ' + ((e && e.message) || e)));
+    this.outChain = (this.outChain || Promise.resolve()).then(run);
+    return this.outChain;
+  },
+  async ttsMake(text, voice, ms) {
+    const T = TtsKit.settings(this.S.tts);
+    this.ttsLastUse = Date.now();
+    if (this.ttsEngine.state !== 'ready' && !this.ttsLoading) this.ttsLoad();
+    const job = api.ttsSpeak(text, voice, T.speed);
+    const r = await Promise.race([job, new Promise(res => setTimeout(() => res({ error: 'The voice took too long.' }), ms))]);
+    if (r && r.error) {
+      this.log('tts', 'could not read a message: ' + r.error);
+      if (!this.ttsWarned) { this.ttsWarned = true; this.toast('Text to Speech: ' + r.error, true); setTimeout(() => { this.ttsWarned = false; }, 60000); }
+      return null;
+    }
+    this.ttsEngine = { state: 'ready', progress: 100, error: '' };
+    return r;
+  },
+  // Adds a viewer's message to the TTS queue. source: command, points, test.
+  ttsSay({ user, message, platform, source, voice }) {
+    if (!this.ttsOn()) return false;
+    const item = { id: 't' + uid(), user: user || '', message, platform: platform === 'kick' ? 'kick' : 'twitch', source, voice, state: 'waiting', at: Date.now() };
+    this.ttsQueue.push(item);
+    if (this.ttsQueue.length > 60) this.ttsQueue.splice(0, this.ttsQueue.length - 60);
+    this.log('tts', `${item.platform} · ${source} · ${user}: ${message}`);
+    this.ttsPump();
+    return true;
+  },
+  ttsPump() {
+    const T = TtsKit.settings(this.S.tts);
+    if (!T.paused) {
+      for (const item of this.ttsQueue.filter(i => i.state === 'waiting')) {
+        item.state = 'queued';
+        this.ttsOut(async () => {
+          if (item.state !== 'queued') return; // skipped or cleared meanwhile
+          item.state = 'making'; this.call('onTts');
+          const S2 = TtsKit.settings(this.S.tts);
+          const r = await this.ttsMake(TtsKit.sayLine(S2, item.user, item.message), TtsKit.voiceOr(item.voice, S2.voice), 30000);
+          if (item.state !== 'making') return;
+          if (!r) { this.ttsQueue = this.ttsQueue.filter(i => i !== item); this.call('onTts'); return; }
+          item.state = 'sent'; item.sentAt = Date.now(); item.seconds = r.seconds;
+          api.emit('alerts', { kind: 'tts', platform: item.platform, user: item.user, message: item.message, showText: S2.showText !== false, style: this.alertSource(item.platform).style || this.S.alerts.style, tts: { id: item.id, file: r.file, seconds: r.seconds, volume: S2.volume } });
+          this.call('onTts');
+        });
+      }
+    }
+    this.call('onTts');
+  },
+  ttsReport(r) {
+    if (!r || r.ch !== 'alerts') return;
+    if (r.e === 'tts-start') { this.ttsNowId = r.id; const it = this.ttsQueue.find(i => i.id === r.id); if (it) it.state = 'playing'; }
+    if (r.e === 'tts-end') { if (this.ttsNowId === r.id) this.ttsNowId = null; this.ttsQueue = this.ttsQueue.filter(i => i.id !== r.id); }
+    this.call('onTts');
+  },
+  ttsSweep() {
+    // Messages sent while OBS was closed never report back; drop them after a while.
+    const now = Date.now(), before = this.ttsQueue.length;
+    this.ttsQueue = this.ttsQueue.filter(i => !(i.state === 'sent' || i.state === 'playing') || now - i.sentAt < ((i.seconds || 10) + 180) * 1000);
+    if (this.ttsQueue.length !== before) this.call('onTts');
+    // Free the memory the voices use after 15 quiet minutes while offline. They come back for the next message.
+    if (this.ttsEngine.state === 'ready' && !this.tw.stream.live && now - this.ttsLastUse > 15 * 60000 && api.ttsUnload) {
+      api.ttsUnload().then(ok => { if (ok) { this.ttsEngine = { state: 'off', progress: 0, error: '' }; this.call('onTtsEngine'); } });
+    }
+  },
+  ttsSkip() { api.emit('alerts', { type: 'tts-skip' }); this.log('tts', 'skipped the message being read'); },
+  ttsRemove(id) { const it = this.ttsQueue.find(i => i.id === id); if (it) it.state = 'removed'; this.ttsQueue = this.ttsQueue.filter(i => i.id !== id); this.call('onTts'); },
+  ttsClear() {
+    for (const i of this.ttsQueue) i.state = 'removed';
+    this.ttsQueue = [];
+    api.emit('alerts', { type: 'tts-clear' });
+    this.log('tts', 'cleared the TTS queue');
+    this.call('onTts');
+  },
+  ttsReply(m, text) {
+    if (!text) return;
+    if (m.platform === 'kick') this.systemLine('Kick · ' + text, '🔊');
+    else if (!m.self) this.sayAsBot(text);
+    else this.toast(text, true);
+  },
+  ttsOnChat(m) {
+    if (!this.ttsOn() || m.kind === 'event' || m.isBot) return;
+    const T = TtsKit.settings(this.S.tts);
+    if (TtsKit.isSkip(T, m)) return this.ttsSkip();
+    // Emotes are left out so the voice doesn't read their names.
+    const text = T.stripEmotes && m.pieces ? m.pieces.map(p => (p.type === 'text' ? p.text : ' ')).join('') : m.text;
+    const r = TtsKit.command(T, { ...m, text }, this.ttsCooldowns);
+    if (!r) return;
+    const name = T.command.name || '!tts';
+    if (r.error === 'perm') return;
+    if (r.error === 'empty') return this.ttsReply(m, `@${m.name} type your message after ${name}, like: ${name} hello chat`);
+    if (r.error === 'cooldown') return this.ttsReply(m, `@${m.name} you can use ${name} again in ${r.wait}s.`);
+    const c = TtsKit.clean(r.text, T, { emotes: T.stripEmotes ? this.emotes : null });
+    if (!c.ok) return this.ttsReply(m, c.reason === 'banned' ? `@${m.name} that message can't be read out loud.` : '');
+    const plat = m.platform === 'kick' ? 'kick' : 'twitch';
+    if (r.cost && this.pointsOn() && !(m.isBroadcaster || m.self)) {
+      const P = this.S.points, u = (P.users || {})[PointsKit.keyOf(plat, m.login)];
+      const have = Math.floor((u && u.p) || 0);
+      if (have < r.cost) return this.ttsReply(m, `@${m.name} ${name} costs ${PointsKit.fmt(r.cost)} ${P.name || 'Hearth Points'}. You have ${PointsKit.fmt(have)}.`);
+      u.p -= r.cost;
+      this.pointsSaved();
+    }
+    this.ttsCooldowns.set(r.key, Date.now());
+    this.ttsSay({ user: m.name, message: c.text, platform: plat, source: 'command', voice: T.command.voice });
+  },
+  // Channel point rewards set to "Read the message out loud". Returns false when it can't be read, so it waits in the queue for a refund.
+  ttsRedeem(ev) {
+    if (!this.ttsOn()) return false;
+    const T = TtsKit.settings(this.S.tts);
+    const c = TtsKit.clean(ev.input, T, { emotes: T.stripEmotes ? this.emotes : null });
+    if (!c.ok) { this.log('tts', `redeem from ${ev.user} not read (${c.reason})`); return false; }
+    return this.ttsSay({ user: ev.user, message: c.text, platform: 'twitch', source: 'points', voice: T.points.voice });
   },
 
   async handleRedeem(ev) {
@@ -564,6 +715,7 @@ const App = {
     let handled = false;
     if (link.action === 'pack') { this.openPackFor(ev.user, ev.login); handled = true; }
     else if (link.action === 'alert') { this.fireAlert(ev); handled = true; }
+    else if (link.action === 'tts') handled = this.ttsRedeem(ev);
     else if (link.action === 'sound') {
       const a = this.S.alerts.redeem;
       if (link.sound) api.emit('alerts', { kind: 'sound', soundOnly: true, sound: link.sound, volume: a.volume });

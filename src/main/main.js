@@ -7,6 +7,7 @@ const { createOverlayServer } = require('./server');
 const net = require('./net');
 const os = require('os');
 const { createLogger } = require('./logger');
+const { createTtsEngine } = require('./tts');
 let logger = null;
 const mlog = (area, text) => { try { logger && logger.write(area, text); } catch {} };
 
@@ -23,6 +24,8 @@ let overlayPort = null;
 let overlayError = null;
 const APP_START = Date.now();
 const mediaDir = () => path.join(app.getPath('userData'), 'media');
+const ttsDir = () => path.join(app.getPath('userData'), 'tts');
+let tts = null;
 
 function createWindow() {
   win = new BrowserWindow({
@@ -57,6 +60,10 @@ async function startOverlayServer(waitInBackground) {
   overlay = createOverlayServer({
     overlayDir: path.join(__dirname, '..', 'overlays'),
     mediaDir: mediaDir(),
+    ttsDir: ttsDir(),
+    engineFile: path.join(__dirname, '..', 'tts', 'engine.html'),
+    // OBS tells the app when a spoken message starts and ends, so the TTS page can show what's playing.
+    onReport: (r) => { if (win && !win.isDestroyed()) win.webContents.send('overlay:report', r); },
     getConfig: (name) => {
       if (name === 'labels') {
         const d = store.get('labelData') || {};
@@ -127,6 +134,12 @@ function registerIpc() {
   ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text)); return true; });
   ipcMain.handle('shell:open', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return true; });
   ipcMain.handle('update:check', () => net.checkForUpdate(config.updateRepo, app.getVersion()));
+  ipcMain.handle('tts:status', () => tts.status());
+  ipcMain.handle('tts:load', async () => { await tts.load(); return tts.status(); });
+  ipcMain.handle('tts:speak', async (_e, text, voice, speed) => {
+    try { return await tts.speak(String(text || '').slice(0, 1000), voice, speed); } catch (e) { return { error: String(e.message || e) }; }
+  });
+  ipcMain.handle('tts:unload', () => tts.unload());
   ipcMain.handle('kick:lookup', (_e, slug) => kickLookup(slug));
   ipcMain.handle('kick:open', (_e, slug, url) => kickBridge.open(slug, url));
   ipcMain.handle('kick:negotiate', (_e, slug, room, chan) => kickBridge.negotiate(slug, room, chan));
@@ -358,10 +371,17 @@ app.whenReady().then(async () => {
   store = new Store(path.join(app.getPath('userData'), 'settings.json'));
   mlog('app', 'settings ' + store.loadStatus);
   store.onError = (e, n) => mlog('error', `could not save settings (${e.code || e.message}), attempt ${n}; trying again`);
+  tts = createTtsEngine({
+    BrowserWindow, dir: ttsDir(), log: mlog,
+    getBase: () => (overlayPort ? `http://127.0.0.1:${overlayPort}` : null),
+    // The voices run below normal priority, so the game and OBS always come first.
+    lowPriority: (w) => { try { os.setPriority(w.webContents.getOSProcessId(), os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {} }
+  });
+  tts.clearFiles();
   registerIpc();
   await startOverlayServer(true);
   createWindow();
 });
 
-app.on('before-quit', () => { mlog('app', 'closing'); try { logger && logger.flush(); } catch {} try { store && store.saveNow(); } catch {} try { kickBridge.stop(); } catch {} });
+app.on('before-quit', () => { mlog('app', 'closing'); try { logger && logger.flush(); } catch {} try { store && store.saveNow(); } catch {} try { kickBridge.stop(); } catch {} try { tts && tts.unload(); } catch {} });
 app.on('window-all-closed', () => app.quit());

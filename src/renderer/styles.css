@@ -200,3 +200,10 @@ label.chk.big b { font-size: 15px; }
 .reward-grid .chk { padding-bottom: 10px; }
 .reward-grid .icon-x { margin-bottom: 8px; }
 .reward-grid .f { margin: 0; }
+/* Text to Speech */
+.meter { height: 10px; border-radius: 99px; background: var(--field); border: 1px solid var(--border); overflow: hidden; margin: 6px 0 8px; }
+.meter span { display: block; height: 100%; background: var(--accent); border-radius: 99px; transition: width .4s; }
+.tts-test { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.tts-test .btns select { flex: 1 1 220px; width: auto; }
+.tts-chk { margin-left: auto; white-space: nowrap; }
+.tts-chk .tag { font-size: 10px; margin-left: 4px; }

@@ -11,6 +11,7 @@
   .box .t { font-size: 46px; font-weight: 800; line-height: 1.15; }
   .box .t b { color: var(--accent); }
   .box .s { font-size: 24px; opacity: .75; margin-top: 10px; }
+  .box.tts .t { font-size: 34px; } .box.tts .s { font-size: 30px; opacity: .95; margin-top: 8px; }
   .box .media { display: block; max-width: 100%; max-height: 460px; margin: 0 auto 18px; border-radius: 14px; }
   .box.has-media { padding-top: 22px; }
   .slide-in { animation: slideIn .55s cubic-bezier(.2,1.2,.4,1) both; } .slide-out { animation: slideOut .45s ease-in both; }
@@ -43,28 +44,78 @@
     r.setProperty('--accent', s.accent || '#3DD9C1'); r.setProperty('--bg', s.bg || '#12141A'); r.setProperty('--text', s.text || '#ECEDEF');
   }
 
-  // Bold the first word (the viewer's name) when the message starts with it.
-  function format(text, user) {
-    const safe = OV.esc(text);
-    return safe;
+  // Text to Speech: plays a spoken message and tells the app when it starts and ends.
+  let ttsNow = null;
+  const preview = OV.params.get('preview') === '1';
+  function report(e, id) { if (!preview) fetch('/report?ch=alerts&e=' + e + '&id=' + encodeURIComponent(id || ''), { cache: 'no-store' }).catch(() => {}); }
+  function playTts(t) {
+    if (!t || !t.file) return Promise.resolve();
+    return new Promise((resolve) => {
+      const a = new Audio('/tts-audio/' + encodeURIComponent(t.file));
+      a.volume = Math.max(0, Math.min(1, (t.volume ?? 0.8) * (cfg.masterVolume ?? 0.8)));
+      a.muted = muted;
+      let fin = false, timer = null;
+      const done = () => {
+        if (fin) return; fin = true; clearTimeout(timer); a.pause();
+        if (ttsNow && ttsNow.a === a) ttsNow = null;
+        report('tts-end', t.id); resolve();
+      };
+      timer = setTimeout(done, ((Number(t.seconds) || 10) + 5) * 1000);
+      a.addEventListener('ended', done); a.addEventListener('error', done);
+      ttsNow = { a, done, id: t.id };
+      report('tts-start', t.id);
+      a.play().catch(done);
+    });
+  }
+  // Waits for the alert sound to finish (up to 6 seconds) before the message is read.
+  async function afterSound(snd) {
+    const t0 = Date.now();
+    if (snd) await Promise.race([new Promise(r => { snd.addEventListener('ended', r, { once: true }); snd.addEventListener('error', r, { once: true }); }), OV.sleep(6000)]);
+    const left = 700 - (Date.now() - t0);
+    if (left > 0) await OV.sleep(left);
+  }
+
+  function makeBox(a, st, cls) {
+    const box = document.createElement('div');
+    box.className = 'box ' + cls;
+    if (st.accent) box.style.setProperty('--accent', st.accent);
+    if (st.bg) box.style.setProperty('--bg', st.bg);
+    if (st.text) box.style.setProperty('--text', st.text);
+    return box;
+  }
+
+  async function showTts(a) {
+    const st = a.style || cfg.style || {}, anim = st.animation || 'slide';
+    if (!a.showText) { await playTts(a.tts); await OV.sleep(300); return; }
+    const box = makeBox(a, st, 'tts ' + anim + '-in');
+    box.innerHTML = `<div class="t"><b>${OV.esc(a.user || '')}</b> 🔊</div><div class="s">${OV.esc(a.message || '')}</div>`;
+    stage.appendChild(box);
+    const t0 = Date.now();
+    await OV.sleep(450);
+    await playTts(a.tts);
+    const left = 2500 - (Date.now() - t0);
+    if (left > 0) await OV.sleep(left);
+    box.className = 'box tts ' + anim + '-out';
+    await OV.sleep(550);
+    box.remove();
+    await OV.sleep(300);
   }
 
   async function show(a) {
     const vol = (a.volume ?? 0.7) * (cfg.masterVolume ?? 0.8);
     if (a.soundOnly) { if (!muted) OV.play(a.sound, vol); await OV.sleep(400); return; }
+    if (a.kind === 'tts') return showTts(a);
     const st = a.style || cfg.style || {};
     const anim = st.animation || 'slide';
-    const box = document.createElement('div');
-    box.className = 'box ' + anim + '-in' + (a.video || a.image ? ' has-media' : '');
-    if (st.accent) box.style.setProperty('--accent', st.accent);
-    if (st.bg) box.style.setProperty('--bg', st.bg);
-    if (st.text) box.style.setProperty('--text', st.text);
+    const box = makeBox(a, st, anim + '-in' + (a.video || a.image ? ' has-media' : ''));
     const words = OV.esc(a.text).split(' ');
     const src = (f) => '/media/' + encodeURIComponent(f);
     const media = a.video ? `<video class="media" src="${src(a.video)}" playsinline preload="auto"></video>` : a.image ? `<img class="media" src="${src(a.image)}" alt="">` : '';
     box.innerHTML = `${media}<div class="t"><b>${words.shift() || ''}</b> ${words.join(' ')}</div>${a.sub ? `<div class="s">${OV.esc(a.sub)}</div>` : ''}`;
     stage.appendChild(box);
     let ms = Math.max(2, Number(a.duration) || 5) * 1000;
+    const started = Date.now();
+    let snd = null;
     const v = box.querySelector('video');
     if (v) {
       // The video brings its own sound. The alert lasts as long as the video (up to a minute), or the seconds you set if that's longer.
@@ -72,8 +123,16 @@
       await Promise.race([new Promise(r => v.addEventListener('loadedmetadata', r, { once: true })), OV.sleep(2500)]);
       if (isFinite(v.duration) && v.duration > 0) ms = Math.max(ms, Math.min(v.duration, 60) * 1000);
       v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
-    } else if (!muted) OV.play(a.sound, vol);
-    await OV.sleep(ms);
+    } else if (!muted) snd = OV.play(a.sound, vol);
+    if (a.tts) {
+      // Read it out loud once the alert's sound or video has finished, and keep the alert up until the reading is done.
+      if (v) await Promise.race([new Promise(r => v.addEventListener('ended', r, { once: true })), OV.sleep(ms)]);
+      else await afterSound(snd);
+      await playTts(a.tts);
+      await OV.sleep(600);
+      const left = ms - (Date.now() - started);
+      if (left > 0) await OV.sleep(left);
+    } else await OV.sleep(ms);
     if (v) v.pause();
     box.className = 'box ' + anim + '-out';
     await OV.sleep(550);
@@ -91,6 +150,12 @@
   await loadConfig();
   OV.listen('alerts', (d) => {
     if (d.type === 'config') return loadConfig();
+    if (d.type === 'tts-skip') { if (ttsNow) ttsNow.done(); return; }
+    if (d.type === 'tts-clear') {
+      for (let i = queue.length - 1; i >= 0; i--) { if (queue[i].kind === 'tts') queue.splice(i, 1); else delete queue[i].tts; }
+      if (ttsNow) ttsNow.done();
+      return;
+    }
     if (only && (d.platform || 'twitch') !== only) return;
     queue.push(d); run();
   });

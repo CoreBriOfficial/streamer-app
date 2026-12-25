@@ -11,6 +11,9 @@ const OUT = process.env.SHOTS || path.join(__dirname, 'shots');
 fs.mkdirSync(OUT, { recursive: true });
 fs.copyFileSync(path.join(__dirname, 'fixtures', 'test_alert.webm'), path.join(OUT, 'test_alert.webm'));
 fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 'test_pic.png'));
+// A short silent WAV stands in for a spoken TTS message (the real voices can't run on this test machine).
+{ const n = 24000 * 1.5, b = Buffer.alloc(44 + n * 2); b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(24000, 24); b.writeUInt32LE(48000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40); fs.writeFileSync(path.join(OUT, 'tts-test.wav'), b); }
+let reportTo = null;
 
 (async () => {
   const state = structuredClone(DEFAULTS);
@@ -18,7 +21,8 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   state.rewardLinks = { r1: { action: 'pack', auto: true } };
   state.kick = { slug: 'testkick', name: 'TestKick', chatroomId: 555, channelId: 777 };
   const ov = createOverlayServer({
-    overlayDir: path.join(__dirname, '..', 'src', 'overlays'), mediaDir: OUT,
+    overlayDir: path.join(__dirname, '..', 'src', 'overlays'), mediaDir: OUT, ttsDir: OUT,
+    onReport: (r) => { if (reportTo) reportTo.evaluate((x) => window.__ttsReport && window.__ttsReport(x), r).catch(() => {}); },
     getConfig: (n) => n === 'labels' ? { labels: state.labels, log: (state.labelData || {}).log, totals: (state.labelData || {}).totals, streamStart: (state.labelData || {}).streamStart || 0, appStart: 0 } : n === 'events' ? { widgets: state.eventWidgets, recent: state.recentEvents } : n === 'chat' ? { ...state.chatOverlay, kickOn: !!(state.kick && state.kick.slug) } : n === 'alerts' ? { ...state.alerts, masterVolume: 0.8 } : n === 'packs' ? { cards: state.packs.cards, cardsPerPack: 3, accent: '#3DD9C1' } : undefined
   });
   await ov.listen(process.env.SHOWCASE ? 17800 : 0);
@@ -45,6 +49,7 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
       { id: 'r2', title: 'Hydrate!', cost: 300, prompt: '', background_color: '#7FB7FF', is_enabled: true, is_paused: false, is_user_input_required: false, global_cooldown_setting: { is_enabled: false, global_cooldown_seconds: 0 }, max_per_stream_setting: { is_enabled: false, max_per_stream: 0 }, max_per_user_per_stream_setting: { is_enabled: false, max_per_user_per_stream: 0 } }
     ];
     const ok = (data, status = 200) => Promise.resolve({ ok: true, status, data });
+    window.__tts = { state: 'off', progress: 0, error: '' };
     window.api = {
       get: async (k) => structuredClone(getK(k)), set: async (k, v) => { setK(k, structuredClone(v)); window.__nodeSet(k, v); return true; },
       getSecret: async () => ({ access: 'tok', refresh: 'ref', expiresAt: Date.now() + 3600e3 }), setSecret: async () => true,
@@ -86,6 +91,10 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
       logInfo: async () => ({ file: 'session-2026-12-20-20-51-00.log', dir: 'C:/logs', sessions: [{ name: 'session-2026-12-20-20-51-00.log', size: 48213 }, { name: 'session-2026-12-19-18-02-11.log', size: 1250000 }] }),
       logOpen: async () => {},
       logSave: async (name) => { window.__savedLog = name || 'current'; return { saved: 'C:/Users/me/Desktop/HearthLive-log.log' }; },
+      ttsStatus: async () => window.__tts, ttsUnload: async () => true,
+      ttsLoad: async () => { for (const p of [12, 47, 83]) { window.__tts = { state: 'loading', progress: p, error: '' }; await new Promise(r => setTimeout(r, 150)); } window.__tts = { state: 'ready', progress: 100, error: '' }; return window.__tts; },
+      ttsSpeak: async (text, voice, speed) => { (window.__spoken = window.__spoken || []).push({ text, voice, speed }); await new Promise(r => setTimeout(r, 120)); return { file: 'tts-test.wav', seconds: 1.5 }; },
+      onOverlayReport: (fn) => { window.__ttsReport = fn; },
       pickMedia: async (kind) => kind === 'video' ? { name: 'test_alert.webm' } : kind === 'image' ? { name: 'test_pic.png' } : null, savePng: async () => true, exportData: async () => true, importData: async () => false
     };
     // Fake Twitch sockets
@@ -138,6 +147,7 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   }, { state, port, show: process.env.SHOWCASE ? { version: require('../package.json').version } : null });
 
   const page = await ctx.newPage();
+  reportTo = page;
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|static-cdn|net::ERR/.test(m.text())) errors.push(m.text()); });
   page.on('pageerror', e => errors.push(String(e.stack || e)));
   page.on('dialog', d => d.accept());
@@ -385,6 +395,88 @@ fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(OUT, 
   await page.fill('#ptsSearch', 'lurk'); await page.waitForTimeout(150);
   check(await page.locator('#ptsList tbody tr').count() === 1, 'search viewers');
   await page.fill('#ptsSearch', ''); 
+  await page.click('nav.side a[data-page="dashboard"]'); await page.waitForTimeout(200);
+
+  // Text to Speech (Pro)
+  await page.click('nav.side a[data-page="pro-tts"]'); await page.waitForTimeout(300);
+  check(await page.locator('h1:has-text("Text to Speech (TTS)")').count() === 1, 'TTS page in the Pro menu');
+  check(await page.locator('[data-act="ttsDownload"]').count() === 1, 'voices download only when asked');
+  await page.evaluate(() => App.onChat({ kind: 'chat', id: 'tts0', login: 'nightowl', name: 'nightowl', badges: {}, text: '!tts too early', pieces: [{ type: 'text', text: '!tts too early' }], platform: 'twitch', time: Date.now() }));
+  check(await page.evaluate(() => !window.__spoken && App.ttsQueue.length === 0), 'nothing is read before the voices are downloaded');
+  await page.screenshot({ path: path.join(OUT, '42-tts-start.png'), fullPage: true });
+  await page.click('[data-act="ttsDownload"]'); await page.waitForTimeout(320);
+  check(await page.locator('#ttsEngine .meter').count() === 1, 'download progress shows');
+  await page.screenshot({ path: path.join(OUT, '43-tts-downloading.png') });
+  await page.waitForSelector('#ttsEngine .ok', { timeout: 5000 });
+  check(await page.evaluate(() => App.S.tts.downloaded === true), 'remembers the voices are downloaded');
+  await ovPages.alerts.reload(); await ovPages.alerts.waitForTimeout(500); // start with an empty alert line in OBS
+  // chat command, with emotes and links left out
+  const say = (login, text, extra = {}) => page.evaluate(([login, text, extra]) => App.onChat({ kind: 'chat', id: 'tts' + Math.random(), login, name: login, color: '#9ad', badges: {}, text, pieces: [{ type: 'text', text }], platform: 'twitch', time: Date.now(), ...extra }), [login, text, extra]);
+  await say('nightowl', '!tts hello chat catJAM check https://spam.link now');
+  await page.waitForTimeout(250);
+  check(await page.evaluate(() => window.__spoken.some(s => s.text === 'nightowl says: hello chat check now' && s.voice === 'af_heart')), 'command is read with the main voice, without emotes or links');
+  check(await page.locator('#ttsQueue .item').count() >= 1, 'queue shows the message');
+  await ovPages.alerts.waitForSelector('.box.tts', { timeout: 4000 });
+  await ovPages.alerts.screenshot({ path: path.join(OUT, '44-overlay-tts.png') });
+  await page.waitForFunction(() => App.ttsQueue.length === 0, null, { timeout: 8000 }).catch(() => {});
+  check(await page.evaluate(() => App.ttsQueue.length === 0), 'OBS reports when the message is done and the queue empties');
+  await say('nightowl', '!tts again please');
+  await page.waitForTimeout(150);
+  check(await page.evaluate(() => App.chat.some(m => m.self && /@nightowl you can use !tts again in \d+s/.test(m.text))), 'per-viewer cooldown with a reply');
+  await page.evaluate(() => { App.S.tts.banned = 'meanword'; });
+  await say('pixelpal', '!tts you are a meanword');
+  await page.waitForTimeout(150);
+  check(await page.evaluate(() => App.chat.some(m => m.self && /@pixelpal that message can't be read out loud/.test(m.text))), 'blocked words are not read');
+  await page.evaluate(() => { App.S.tts.command.cost = 5000; });
+  await say('viewer_one', '!tts pay up');
+  await page.waitForTimeout(150);
+  check(await page.evaluate(() => App.chat.some(m => m.self && /@viewer_one !tts costs 5,000 Hearth Points/.test(m.text))), 'Hearth Points cost is checked');
+  await page.evaluate(() => { App.S.tts.command.cost = 0; });
+  // Kick works too
+  await page.evaluate(() => App.onChat({ kind: 'chat', id: 'ttsk', login: 'kick:kickfan', name: 'KickFan', badges: {}, text: '!tts hi from kick', pieces: [{ type: 'text', text: '!tts hi from kick' }], platform: 'kick', time: Date.now() }));
+  await page.waitForTimeout(250);
+  check(await page.evaluate(() => window.__spoken.some(s => s.text === 'KickFan says: hi from kick')), 'Kick viewers can use the command');
+  // pause, then resume
+  await page.click('[data-act="ttsPause"]'); await page.waitForTimeout(150);
+  await say('lurkerlou', '!tts waiting my turn');
+  await page.waitForTimeout(200);
+  check(await page.evaluate(() => App.ttsQueue.some(i => i.state === 'waiting') && !window.__spoken.some(s => /waiting my turn/.test(s.text))), 'paused messages wait');
+  await page.screenshot({ path: path.join(OUT, '45-tts-paused.png') });
+  await page.click('[data-act="ttsPause"]'); await page.waitForTimeout(400);
+  check(await page.evaluate(() => window.__spoken.some(s => /waiting my turn/.test(s.text))), 'resume reads waiting messages');
+  // alerts read out loud
+  await page.evaluate(() => App.onEvent({ kind: 'resub', user: 'nightowl', months: 9, message: 'nine months of cozy streams' }));
+  await page.waitForTimeout(300);
+  check(await page.evaluate(() => window.__spoken.some(s => s.text === 'nine months of cozy streams')), 'resub message is read out loud');
+  await page.evaluate(() => App.onEvent({ kind: 'follow', user: 'someone' }));
+  await page.waitForTimeout(200);
+  check(await page.evaluate(() => !window.__spoken.some(s => /someone/.test(s.text))), 'follows are not read unless turned on');
+  // channel points reward linked to TTS
+  await page.evaluate(() => { App.S.rewardLinks.r2 = { action: 'tts', auto: true }; App.onEvent({ kind: 'redeem', user: 'pixelpal', login: 'pixelpal', reward: 'Hydrate!', rewardId: 'r2', redemptionId: 'x1', input: 'drink water streamer' }); });
+  await page.waitForTimeout(300);
+  check(await page.evaluate(() => window.__spoken.some(s => s.text === 'pixelpal says: drink water streamer')), 'channel point redeem is read out loud');
+  await page.evaluate(() => App.onEvent({ kind: 'redeem', user: 'pixelpal', login: 'pixelpal', reward: 'Hydrate!', rewardId: 'r2', redemptionId: 'x2', input: 'meanword' }));
+  await page.waitForTimeout(200);
+  check(await page.evaluate(() => App.queue.some(q => q.redemptionId === 'x2')), 'blocked redeems wait in the queue for a refund');
+  // skip and clear reach the overlay
+  await say('mod_mia', '!skip', { isMod: true });
+  await say('pixelpal', '!skip');
+  await page.waitForTimeout(1300);
+  check(await page.evaluate(() => window.__logs.filter(l => /skipped the message/.test(l.text)).length === 1), 'only mods can !skip');
+  await page.evaluate(() => { document.getElementById('main').scrollTop = 0; });
+  await page.screenshot({ path: path.join(OUT, '46-tts-page.png'), fullPage: true });
+  // test box
+  await page.click('[data-act="ttsTest"][data-where="here"]'); await page.waitForTimeout(250);
+  check(await page.evaluate(() => window.__spoken.some(s => /Thanks for hanging out/.test(s.text))), 'test box makes speech');
+  // TTS shows up in Channel points and the alerts editor
+  await page.click('nav.side a[data-page="points"]'); await page.waitForTimeout(400);
+  await page.click('tr[data-id="r2"]'); await page.waitForTimeout(200);
+  check(await page.locator('#rAction option[value="tts"]').count() === 1 && await page.locator('#rTtsRow:not(.hidden)').count() === 1, 'Channel points can read messages out loud');
+  await page.screenshot({ path: path.join(OUT, '47-points-tts.png') });
+  await page.click('nav.side a[data-page="widgets"]'); await page.waitForTimeout(300);
+  check(await page.locator('.tts-chk input[data-bind="tts.alerts.resub"]:checked').count() >= 1, 'alerts editor has Read out loud');
+  await page.screenshot({ path: path.join(OUT, '48-alerts-tts.png') });
+  await page.evaluate(() => { App.S.rewardLinks.r2 = { action: 'alert', auto: false }; App.S.tts.banned = ''; });
   await page.click('nav.side a[data-page="dashboard"]'); await page.waitForTimeout(200);
 
   // Giveaways

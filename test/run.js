@@ -16,6 +16,8 @@ const EK = require('../src/renderer/emotes');
 const EV = require('../src/overlays/events-kit');
 const LB = require('../src/overlays/labels-kit');
 const PK = require('../src/renderer/points');
+const TK = require('../src/renderer/tts');
+const { createTtsEngine } = require('../src/main/tts');
 
 let passed = 0;
 const tests = [];
@@ -503,6 +505,109 @@ test('Hearth Points: earning on Twitch and Kick, commands and rewards', () => {
   assert.match(PK.command(st, { login: 'kfan', name: 'KFan', text: '!points', platform: 'kick' }, cd).reply, /510/, 'Kick balance is separate');
   assert.strictEqual(PK.keyOf('kick', 'kick:KFan'), 'kick:kfan', 'Kick logins with a kick: tag are the same viewer');
   assert.strictEqual(say('amy', 'hello'), null);
+});
+
+test('Text to Speech: cleaning, the command, cooldowns and alerts', () => {
+  const T = { ...TK.DEFAULTS, banned: 'badword, very bad', command: { ...TK.DEFAULTS.command } };
+  // links, emotes, repeats, length
+  let c = TK.clean('hello https://evil.com/x chat www.spam.net go to scam.gg now', T);
+  assert.ok(c.ok); assert.strictEqual(c.text, 'hello chat go to now');
+  c = TK.clean('KEKW that was LUL so good', T, { emotes: new Map([['KEKW', {}], ['LUL', {}]]) });
+  assert.strictEqual(c.text, 'that was so good');
+  assert.strictEqual(TK.clean('noooooooooo waaaaay', T).text, 'nooo waaay');
+  assert.strictEqual(TK.clean('spam spam spam spam spam spam', T).text, 'spam spam spam');
+  const long = TK.clean('word '.repeat(100), { ...T, maxChars: 50, maxRepeat: 3 });
+  assert.ok(long.text.length <= 50);
+  assert.deepStrictEqual(TK.clean('!!! ??? 🙂', T), { ok: false, reason: 'empty' });
+  // blocked words: skip the message, or drop the word; never match inside other words
+  assert.deepStrictEqual(TK.clean('you are a BadWord', T), { ok: false, reason: 'banned' });
+  assert.deepStrictEqual(TK.clean('that is very bad stuff', T), { ok: false, reason: 'banned' });
+  assert.ok(TK.clean('badwordsmith is fine', T).ok);
+  assert.strictEqual(TK.clean('you are a badword friend', { ...T, bannedMode: 'bleep' }).text, 'you are a friend');
+  // the command
+  const cds = new Map();
+  const msg = (text, extra = {}) => ({ text, login: 'sam', name: 'Sam', ...extra });
+  assert.strictEqual(TK.command(T, msg('hello'), cds), null);
+  assert.strictEqual(TK.command(T, msg('!ttsx hi'), cds), null);
+  assert.deepStrictEqual(TK.command(T, msg('!tts'), cds), { error: 'empty' });
+  const r = TK.command(T, msg('!TTS  hello chat'), cds, 1000);
+  assert.strictEqual(r.text, 'hello chat'); assert.strictEqual(r.key, 'twitch:sam');
+  cds.set(r.key, 1000);
+  assert.strictEqual(TK.command(T, msg('!tts again'), cds, 30000).error, 'cooldown');
+  assert.strictEqual(TK.command(T, msg('!tts again'), cds, 30000).wait, 31);
+  assert.ok(TK.command(T, msg('!tts again'), cds, 62000).text);
+  assert.ok(TK.command(T, msg('!tts mods skip the wait', { isMod: true }), cds, 30000).text);
+  const subsOnly = { ...T, command: { ...T.command, who: 'subs' } };
+  assert.deepStrictEqual(TK.command(subsOnly, msg('!tts hi'), new Map()), { error: 'perm' });
+  assert.ok(TK.command(subsOnly, msg('!tts hi', { isSub: true }), new Map()).text);
+  assert.strictEqual(TK.command({ ...T, command: { ...T.command, kick: false } }, msg('!tts hi', { platform: 'kick', login: 'kick:sam' }), new Map()), null);
+  assert.strictEqual(TK.command(T, msg('!tts hi', { platform: 'kick', login: 'kick:sam' }), new Map()).key, 'kick:sam');
+  assert.strictEqual(TK.command({ ...T, command: { ...T.command, enabled: false } }, msg('!tts hi'), new Map()), null);
+  // skip is for mods only
+  assert.strictEqual(TK.isSkip(T, msg('!skip')), false);
+  assert.strictEqual(TK.isSkip(T, msg('!skip', { isMod: true })), true);
+  // how it's read
+  assert.strictEqual(TK.sayLine(T, 'Sam', 'hi'), 'Sam says: hi');
+  assert.strictEqual(TK.sayLine({ ...T, say: '' }, 'Sam', 'hi'), 'hi');
+  // alerts
+  assert.strictEqual(TK.alertLine(T, { kind: 'resub', message: 'love this stream' }, 'Sam resubscribed!'), 'love this stream');
+  assert.strictEqual(TK.alertLine(T, { kind: 'follow' }, 'Sam followed!'), '');
+  assert.strictEqual(TK.alertLine({ ...T, alerts: { ...T.alerts, read: 'both', follow: true } }, { kind: 'follow' }, 'Sam followed!'), 'Sam followed!');
+  assert.strictEqual(TK.alertLine(T, { kind: 'bits', amount: 50, message: 'Cheer50 hi' }, 'x'), '');
+  assert.strictEqual(TK.alertLine(T, { kind: 'bits', amount: 500, message: 'Cheer500 nice play' }, 'x'), 'nice play');
+  assert.strictEqual(TK.alertLine(T, { kind: 'resub', message: 'badword lol' }, 'x'), '');
+  assert.strictEqual(TK.voiceOr('nope', 'bm_george'), 'bm_george');
+  assert.strictEqual(TK.voiceOr('', 'nope'), 'af_heart');
+  assert.strictEqual(TK.VOICES.length, 28);
+});
+
+test('Text to Speech: overlay server routes and the voice engine', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa-tts-'));
+  fs.writeFileSync(path.join(dir, 'tts-a-1.wav'), 'RIFF....');
+  const reports = [];
+  const ov = createOverlayServer({ overlayDir: path.join(__dirname, '..', 'src', 'overlays'), mediaDir: dir, getConfig: () => undefined, ttsDir: dir, engineFile: path.join(__dirname, '..', 'src', 'tts', 'engine.html'), onReport: r => reports.push(r) });
+  const port = await ov.listen(0).then(() => ov.server.address().port);
+  try {
+    let r = await get(port, '/tts-audio/tts-a-1.wav'); assert.strictEqual(r.status, 200); assert.strictEqual(r.type, 'audio/wav');
+    r = await get(port, '/tts-audio/..%2Fsettings.wav'); assert.strictEqual(r.status, 404);
+    r = await get(port, '/tts/engine.html'); assert.strictEqual(r.status, 200); assert.match(r.body, /kokoro-js@1\.2\.1/);
+    const head = await new Promise(res => http.get({ host: '127.0.0.1', port, path: '/tts/engine.html?coi=1' }, x => { x.resume(); res(x.headers); }));
+    assert.strictEqual(head['cross-origin-embedder-policy'], 'credentialless');
+    r = await get(port, '/report?ch=alerts&e=tts-start&id=t123'); assert.strictEqual(r.status, 204);
+    await get(port, '/report?ch=alerts&e=bad<x>&id=1');
+    assert.deepStrictEqual(reports, [{ ch: 'alerts', e: 'tts-start', id: 't123' }]);
+  } finally { await ov.close(); }
+
+  // The engine with a pretend hidden window: loads once, makes files in order, falls back to normal mode, and keeps 40 files.
+  const loads = [];
+  let spoken = 0, failFast = true;
+  class FakeWin {
+    constructor() { this.destroyed = false; this.state = { state: 'loading', progress: 0 }; const me = this;
+      this.webContents = { setWindowOpenHandler() {}, on() {}, async executeJavaScript(js) {
+        if (js.includes('status()')) { if (me.state.state === 'loading') me.state = me.coi && failFast ? { state: 'error', error: 'no threads' } : { state: 'ready', progress: 100, threads: 2 }; return me.state; }
+        const m = /speak\((".*?"), (".*?"), ([\d.]+)\)/.exec(js); spoken++;
+        return { wav: Buffer.from('RIFF' + JSON.parse(m[1])).toString('base64'), seconds: 1.5 };
+      } }; }
+    async loadURL(u) { loads.push(u); this.coi = u.includes('coi=1'); }
+    isDestroyed() { return this.destroyed; } destroy() { this.destroyed = true; }
+  }
+  const logs = [];
+  const eng = createTtsEngine({ BrowserWindow: FakeWin, getBase: () => 'http://127.0.0.1:1', dir, log: (a, t) => logs.push(t) });
+  const [a, b] = await Promise.all([eng.speak('first', 'af_heart', 1), eng.speak('second', 'bm_george', 1.2)]);
+  assert.deepStrictEqual(loads, ['http://127.0.0.1:1/tts/engine.html?coi=1', 'http://127.0.0.1:1/tts/engine.html']);
+  assert.strictEqual(eng.status().state, 'ready');
+  assert.strictEqual(fs.readFileSync(path.join(dir, a.file), 'utf8'), 'RIFFfirst');
+  assert.strictEqual(fs.readFileSync(path.join(dir, b.file), 'utf8'), 'RIFFsecond');
+  for (let i = 0; i < 45; i++) await eng.speak('x' + i, 'af_heart', 1);
+  assert.ok(fs.readdirSync(dir).filter(f => f.endsWith('.wav')).length <= 40);
+  assert.strictEqual(loads.length, 2, 'loads the voices only once');
+  assert.ok(eng.unload()); assert.strictEqual(eng.status().state, 'off');
+  failFast = false;
+  await eng.speak('back again', 'af_heart', 1);
+  assert.strictEqual(loads.length, 3);
+  const off = createTtsEngine({ BrowserWindow: FakeWin, getBase: () => null, dir, log() {} });
+  await assert.rejects(off.speak('hi'), /overlay server/);
+  eng.clearFiles(); assert.strictEqual(fs.readdirSync(dir).filter(f => f.endsWith('.wav')).length, 0);
 });
 
 test('giveaway entries, rules and winner picks', () => {

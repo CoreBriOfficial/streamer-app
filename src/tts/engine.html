@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hearth Live voice engine</title>
+</head>
+<body>
+<script type="module">
+// Hearth Live's HD voices (Kokoro). This page runs in a hidden window. It downloads the voice model once
+// (it's kept in this window's storage after that) and turns text into WAV audio on this PC. Nothing is sent to a server.
+const LIB = 'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js';
+const MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX';
+const S = window.__tts = { state: 'loading', progress: 0, error: '', files: {}, model: null, threads: 1 };
+S.status = () => ({ state: S.state, progress: S.progress, error: S.error, threads: S.threads });
+
+function track(p) {
+  if (!p || !p.file) return;
+  if (p.status === 'progress' && p.total) S.files[p.file] = [p.loaded || 0, p.total];
+  if (p.status === 'done' && S.files[p.file]) S.files[p.file][0] = S.files[p.file][1];
+  let a = 0, b = 0;
+  for (const [l, t] of Object.values(S.files)) { a += l; b += t; }
+  if (b) S.progress = Math.min(99, Math.round(a / b * 100));
+}
+
+try {
+  const lib = await import(LIB);
+  // Use part of the processor, never all of it, so the game and OBS keep running smoothly.
+  try {
+    const w = lib.env && lib.env.backends && lib.env.backends.onnx && lib.env.backends.onnx.wasm;
+    S.threads = self.crossOriginIsolated ? Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 2) / 2))) : 1;
+    if (w) w.numThreads = S.threads;
+  } catch {}
+  S.model = await lib.KokoroTTS.from_pretrained(MODEL, { dtype: 'q8', device: 'wasm', progress_callback: track });
+  S.state = 'ready'; S.progress = 100;
+} catch (e) {
+  S.state = 'error'; S.error = String((e && e.message) || e);
+}
+
+// Long messages are read sentence by sentence and joined, since the model reads a few hundred characters at a time.
+function chunks(text) {
+  const parts = String(text).match(/[^.!?…]+[.!?…]*\s*/g) || [String(text)];
+  const out = [];
+  let cur = '';
+  for (let p of parts) {
+    while (p.length > 240) { const cut = p.lastIndexOf(' ', 240); out.push(p.slice(0, cut > 80 ? cut : 240)); p = p.slice(cut > 80 ? cut : 240); }
+    if ((cur + p).length > 240) { if (cur.trim()) out.push(cur); cur = p; } else cur += p;
+  }
+  if (cur.trim()) out.push(cur);
+  return out.map(s => s.trim()).filter(Boolean);
+}
+
+function wavBase64(samples, rate) {
+  const buf = new ArrayBuffer(44 + samples.length * 2), v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) { const s = Math.max(-1, Math.min(1, samples[i])); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+S.speak = async (text, voice, speed) => {
+  if (S.state !== 'ready') throw new Error(S.error || 'The voices are still loading.');
+  const sp = Math.max(0.5, Math.min(2, Number(speed) || 1));
+  const pieces = [];
+  let rate = 24000;
+  for (const part of chunks(text)) {
+    let audio;
+    try { audio = await S.model.generate(part, { voice, speed: sp }); }
+    catch (e) { if (voice !== 'af_heart') audio = await S.model.generate(part, { voice: 'af_heart', speed: sp }); else throw e; }
+    rate = audio.sampling_rate || rate;
+    pieces.push(audio.audio);
+    pieces.push(new Float32Array(Math.round(rate * 0.12))); // a short pause between sentences
+  }
+  if (!pieces.length) throw new Error('Nothing to read.');
+  const total = pieces.reduce((a, p) => a + p.length, 0), all = new Float32Array(total);
+  let o = 0;
+  for (const p of pieces) { all.set(p, o); o += p.length; }
+  return { wav: wavBase64(all, rate), seconds: total / rate };
+};
+</script>
+</body>
+</html>

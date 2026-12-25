@@ -19,6 +19,15 @@
 - Viewers list with search, Twitch and Kick filters, watch time, and buttons to give or take points.
 - Hearth Points leaderboard labels for OBS (Widgets › Labels).
 - Points redeems show up in Recent events widgets.
+- Text to Speech (Pro): viewers' messages read out loud on stream with natural HD voices, in Pro › Text to Speech (TTS).
+- 28 HD voices (American and British, female and male), with speed, volume and a test box to hear them in the app or on stream.
+- The voices are a one-time download and run on your PC, below normal priority so the game and OBS come first.
+- TTS chat command for Twitch and Kick (`!tts your message`), with who can use it, a cooldown per viewer, and an optional Hearth Points cost.
+- Channel point rewards can read the viewer's message out loud. Create a TTS reward in one click, or link any reward in Channel points.
+- Alerts can be read out loud: resub messages, cheer messages and redeem text, or the alert text too. Turn it on per alert type, with a minimum for bits.
+- Safety filter for every message: blocked words, no links, no emote names, a length limit and no long repeated letters.
+- TTS queue with pause, skip and clear, plus a `!skip` command for mods.
+- Spoken messages play through the Alerts OBS source, in order with alerts, and can show the message on screen while it's read.
 - The session log now records login checks and renewals, settings saves, the OBS overlay server starting, and points payouts.
 
 ## 0.1.0-beta.10
