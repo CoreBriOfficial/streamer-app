@@ -634,6 +634,20 @@ test('OBS overlays get a check-in and connections are logged', async () => {
   } finally { await ov.close(); }
 });
 
+test('chat and event handler failures go in the session log, at most every 10 seconds', () => {
+  const { TwitchClient } = require('../src/renderer/twitch');
+  const tw = new TwitchClient({});
+  const logs = [];
+  tw.on('log', (a, t) => logs.push(a + ' ' + t));
+  tw.on('chat', () => { throw new Error('boom'); });
+  let after = 0; tw.on('chat', () => { after++; });
+  const err = console.error; console.error = () => {};
+  try { tw.emit('chat', {}); tw.emit('chat', {}); } finally { console.error = err; }
+  assert.strictEqual(after, 2, 'the next handler still runs');
+  assert.strictEqual(logs.length, 1);
+  assert.match(logs[0], /^error handling chat failed: boom/);
+});
+
 test('giveaway entries, rules and winner picks', () => {
   const g = { keyword: '!enter', who: 'everyone', open: true, round: 1, removeWinners: true, entries: [], winners: [] };
   const m = (login, text, extra = {}) => ({ kind: 'chat', login, name: login, text, platform: 'twitch', ...extra });

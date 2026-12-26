@@ -148,7 +148,7 @@ let reportTo = null;
 
   const page = await ctx.newPage();
   reportTo = page;
-  page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|static-cdn|net::ERR/.test(m.text())) errors.push(m.text()); });
+  page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|static-cdn|net::ERR|test failure/.test(m.text())) errors.push(m.text()); });
   page.on('pageerror', e => errors.push(String(e.stack || e)));
   page.on('dialog', d => d.accept());
 
@@ -396,6 +396,29 @@ let reportTo = null;
   check(await page.locator('#ptsList tbody tr').count() === 1, 'search viewers');
   await page.fill('#ptsSearch', ''); 
   await page.click('nav.side a[data-page="dashboard"]'); await page.waitForTimeout(200);
+
+  // Chat inside the app keeps showing new messages after hundreds of them (long streams).
+  {
+    await page.click('nav.side a[data-page="dashboard"]'); await page.waitForTimeout(300);
+    for (let i = 0; i < 400; i++) {
+      await page.evaluate((i) => App.onChat({ kind: 'chat', id: 'long' + i, login: 'u' + (i % 37), name: 'User' + (i % 37), color: '#9ad', badges: {}, text: (i % 5 ? 'message ' : 'a much longer message that wraps onto a few lines in the chat box so the heights differ ') + i, pieces: [{ type: 'text', text: 'message ' + i }], platform: i % 3 ? 'twitch' : 'kick', time: Date.now() }), i);
+      if (i % 50 === 0) await page.waitForTimeout(30);
+    }
+    await page.waitForTimeout(300);
+    const st = await page.evaluate(() => { const b = document.getElementById('dashChat'); const last = b.querySelector('.chat-jump').previousElementSibling; const br = b.getBoundingClientRect(), lr = last.getBoundingClientRect(); return { pinned: b.dataset.pinned, lastText: last.textContent, visible: lr.bottom <= br.bottom + 2 && lr.top >= br.top - 2, lines: b.children.length }; });
+    check(st.pinned === '1' && st.visible && /message 399/.test(st.lastText) && st.lines <= 152, 'in-app chat still follows after 400 messages: ' + JSON.stringify(st));
+  }
+
+  // A broken step (here: giveaways) can't stop chat from showing, and the problem goes in the session log.
+  {
+    await page.evaluate(() => { window.__realHandle = GiveawayKit.handle; GiveawayKit.handle = () => { throw new Error('test failure'); }; });
+    for (const t of ['still shows one', 'still shows two']) await page.evaluate((t) => App.tw.emit('chat', { kind: 'chat', id: t, login: 'pixelpal', name: 'pixelpal', badges: {}, text: t, pieces: [{ type: 'text', text: t }], platform: 'twitch', time: Date.now() }), t);
+    await page.waitForTimeout(1300);
+    check(await page.locator('#dashChat >> text=still shows two').count() === 1, 'chat shows in the app even when a later step fails');
+    check(await ovPages.chat.locator('text=still shows two').count() === 1, 'chat reaches OBS even when a later step fails');
+    check(await page.evaluate(() => window.__logs.filter(l => l.area === 'error' && /giveaway failed: test failure/.test(l.text)).length === 1), 'the failure is logged once, not every message');
+    await page.evaluate(() => { GiveawayKit.handle = window.__realHandle; });
+  }
 
   // The OBS chat overlay recovers by itself when its link to the app dies without closing.
   {

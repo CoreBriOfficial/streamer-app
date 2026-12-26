@@ -49,6 +49,7 @@ function appendChat(id, html) {
   if (!box) return;
   const jump = wireChat(box);
   jump.insertAdjacentHTML('beforebegin', html);
+  App.chatShownAt = Date.now();
   while (box.children.length > 151 && box.firstElementChild !== jump) box.firstElementChild.remove();
   if (box.dataset.pinned === '1') box.scrollTop = box.scrollHeight;
   else {

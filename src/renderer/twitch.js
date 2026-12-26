@@ -14,7 +14,18 @@
     constructor() { this.handlers = {}; }
     on(ev, fn) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); return () => this.off(ev, fn); }
     off(ev, fn) { this.handlers[ev] = (this.handlers[ev] || []).filter(f => f !== fn); }
-    emit(ev, ...a) { for (const f of this.handlers[ev] || []) { try { f(...a); } catch (e) { console.error(e); } } }
+    emit(ev, ...a) {
+      for (const f of this.handlers[ev] || []) {
+        try { f(...a); } catch (e) {
+          console.error(e);
+          // Problems while handling chat or events go in the session log too (at most one every 10 seconds per kind).
+          if (ev !== 'log') {
+            const now = Date.now(); this.failedAt = this.failedAt || {};
+            if (now - (this.failedAt[ev] || 0) > 10000) { this.failedAt[ev] = now; try { this.emit('log', 'error', `handling ${ev} failed: ${(e && e.message) || e} · ${String((e && e.stack) || '').split('\n').slice(1, 3).map(s => s.trim()).join(' · ')}`); } catch {} }
+          }
+        }
+      }
+    }
     // Troubleshooting log: never includes login tokens.
     log(area, text) { this.emit('log', area, text); }
   }

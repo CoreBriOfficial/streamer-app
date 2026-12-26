@@ -221,8 +221,11 @@ const App = {
       if (api.overlayInfo) { try { this.overlayViewers = (await api.overlayInfo()).viewers || {}; } catch {} }
       const ago = tw && tw.chatLastData ? Math.round((Date.now() - tw.chatLastData) / 1000) + 's ago' : 'never';
       const mem = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + ' MB' : '?';
+      const box = document.getElementById('dashChat') || document.getElementById('liveChat');
+      const shown = this.chatShownAt ? Math.round((Date.now() - this.chatShownAt) / 1000) + 's ago' : 'never';
+      const appChat = box ? `app chat on ${this.page}: last shown ${shown}${box.dataset.pinned === '0' ? `, scrolled up (${box.dataset.unseen || 0} new)` : ''}` : `app chat not open (page ${this.page})`;
       const obs = Object.entries((this.overlayViewers) || {}).filter(([, n]) => n).map(([c, n]) => `${c} ${n}`).join(', ') || 'none';
-      this.log('health', `OBS sources: ${obs} · twitch chat ${tw ? tw.chatState : '-'} (last data ${ago}, socket ${tw && tw.chatWs ? tw.chatWs.readyState : 'none'}) · twitch events ${tw ? tw.esState : '-'} · kick ${k ? k.state : '-'} · ${this.msgsThisMinute} chat messages this minute · ${navigator.onLine ? 'online' : 'OFFLINE'} · ${document.hidden ? 'hidden' : 'visible'} · memory ${mem}`);
+      this.log('health', `${appChat} · OBS sources: ${obs} · twitch chat ${tw ? tw.chatState : '-'} (last data ${ago}, socket ${tw && tw.chatWs ? tw.chatWs.readyState : 'none'}) · twitch events ${tw ? tw.esState : '-'} · kick ${k ? k.state : '-'} · ${this.msgsThisMinute} chat messages this minute · ${navigator.onLine ? 'online' : 'OFFLINE'} · ${document.hidden ? 'hidden' : 'visible'} · memory ${mem}`);
       this.msgsThisMinute = 0;
     }, 60000);
   },
@@ -392,22 +395,28 @@ const App = {
     return m;
   },
 
+  // Each step runs on its own, so a problem in one (say, giveaways) can never stop chat from showing.
+  step(name, fn) {
+    try { return fn(); } catch (e) {
+      console.error(e);
+      const now = Date.now(); this.stepFailedAt = this.stepFailedAt || {};
+      if (now - (this.stepFailedAt[name] || 0) > 10000) { this.stepFailedAt[name] = now; this.log('error', `${name} failed: ${(e && e.message) || e} · ${String((e && e.stack) || '').split('\n').slice(1, 3).map(s => s.trim()).join(' · ')}`); }
+    }
+  },
   onChat(m) {
-    this.withEmotes(m);
+    this.step('chat emotes', () => this.withEmotes(m));
     this.msgsThisMinute = (this.msgsThisMinute || 0) + 1;
     this.logChatLine(m);
     this.chat.push(m); if (this.chat.length > 300) this.chat.shift();
-    const st = this.S.stats.chatters; st[m.login] = (st[m.login] || 0) + 1;
-    if (m.bits) this.onEvent({ kind: 'bits', user: m.name, login: m.login, amount: m.bits, message: m.text, fromChat: true });
-    if (this.overlayAllows(m)) api.emit('chat', { type: 'msg', msg: m });
-    this.call('onChat', m);
-    const entry = GiveawayKit.handle(this.S.giveaway, m);
-    if (entry) { this.save('giveaway', this.S.giveaway); this.call('onEntry', entry); }
-    this.pointsOnChat(m);
-    this.ttsOnChat(m);
+    this.step('chat stats', () => { const st = this.S.stats.chatters; st[m.login] = (st[m.login] || 0) + 1; });
+    if (m.bits) this.step('bits alert', () => this.onEvent({ kind: 'bits', user: m.name, login: m.login, amount: m.bits, message: m.text, fromChat: true }));
+    this.step('chat in the app', () => this.call('onChat', m));
+    this.step('chat overlay', () => { if (this.overlayAllows(m)) { const p = api.emit('chat', { type: 'msg', msg: m }); if (p && p.catch) p.catch(e => this.step('chat overlay', () => { throw e; })); } });
+    this.step('giveaway', () => { const entry = GiveawayKit.handle(this.S.giveaway, m); if (entry) { this.save('giveaway', this.S.giveaway); this.call('onEntry', entry); } });
+    this.step('Hearth Points', () => this.pointsOnChat(m));
+    this.step('Text to Speech', () => this.ttsOnChat(m));
     if (m.platform === 'kick') return; // replying on Kick isn't supported yet
-    const reply = this.bot.handle(m);
-    if (reply) this.sayAsBot(reply);
+    this.step('chat bot', () => { const reply = this.bot.handle(m); if (reply) this.sayAsBot(reply); });
   },
 
   logChatLine(m, who) {
