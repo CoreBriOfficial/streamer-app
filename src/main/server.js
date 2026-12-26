@@ -13,7 +13,7 @@ const TYPES = {
 };
 const OVERLAYS = { chat: 'chat.html', alerts: 'alerts.html', packs: 'packs.html', events: 'events.html', labels: 'labels.html' };
 
-function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {}, ttsDir = '', engineFile = '', onReport = () => {} }) {
+function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {}, ttsDir = '', engineFile = '', onReport = () => {}, onClients = () => {}, beatMs = 15000 }) {
   const clients = new Map(); // channel -> Set(res)  (OBS sources)
   const previews = new Map(); // channel -> Set(res)  (previews inside the app)
 
@@ -86,18 +86,26 @@ function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {}, 
       const ch = ev[1];
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
       res.write('retry: 2000\n\n');
-      const pool = url.searchParams.get('preview') === '1' ? previews : clients;
+      const isPreview = url.searchParams.get('preview') === '1', pool = isPreview ? previews : clients;
       if (!pool.has(ch)) pool.set(ch, new Set());
       pool.get(ch).add(res);
-      req.on('close', () => pool.get(ch).delete(res));
+      if (!isPreview) { try { onClients(ch, 'connected', pool.get(ch).size); } catch {} }
+      let gone = false;
+      const drop = () => {
+        if (gone) return; gone = true;
+        pool.get(ch).delete(res);
+        if (!isPreview) { try { onClients(ch, 'disconnected', pool.get(ch).size); } catch {} }
+      };
+      req.on('close', drop); res.on('error', drop);
       return;
     }
     send(res, 404, 'text/plain', 'Not found');
   });
 
+  // A check-in for every overlay, so a link that died without closing is noticed (see OV.listen).
   const beat = setInterval(() => {
-    for (const pool of [clients, previews]) for (const set of pool.values()) for (const res of set) res.write(': ping\n\n');
-  }, 25000);
+    for (const pool of [clients, previews]) for (const set of pool.values()) for (const res of set) { try { res.write('event: ping\ndata: 1\n\n'); } catch {} }
+  }, beatMs);
   server.on('close', () => clearInterval(beat));
 
   function broadcast(channel, data) {
@@ -122,7 +130,10 @@ function createOverlayServer({ overlayDir, mediaDir, getConfig, log = () => {}, 
     return out;
   }
 
-  return { server, listen, broadcast, viewers, close: () => new Promise(r => server.close(r)) };
+  // Tests only: forget the OBS connections without closing them, like a link that silently died.
+  function stall() { for (const set of clients.values()) set.clear(); }
+
+  return { server, listen, broadcast, viewers, stall, close: () => new Promise(r => { for (const pool of [clients, previews]) for (const set of pool.values()) for (const res of set) { try { res.end(); } catch {} } server.close(r); }) };
 }
 
 module.exports = { createOverlayServer };

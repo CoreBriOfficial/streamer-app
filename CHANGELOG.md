@@ -9,6 +9,7 @@
 - If the settings file is ever damaged (for example by a power cut), the app restores it from an automatic backup instead of starting fresh.
 - OBS widget links no longer stop working right after an update or restart. The app waits for the port to free up instead of giving up.
 - The Twitch login is saved to disk right away when it renews.
+- The chat overlay and other OBS widgets could stop updating on stream while chat kept working in the app. Widgets now check in with the app every 15 seconds and reconnect by themselves if the link goes quiet.
 
 ### Added
 - Hearth Points (Pro): one loyalty currency for Twitch and Kick, in Pro › Hearth Points.
@@ -29,6 +30,7 @@
 - TTS queue with pause, skip and clear, plus a `!skiptts` command for mods (it doesn't clash with song request `!skip`).
 - Spoken messages play through the Alerts OBS source, in order with alerts, and can show the message on screen while it's read.
 - The session log now records login checks and renewals, settings saves, the OBS overlay server starting, and points payouts.
+- The session log records when each OBS widget connects and disconnects, and the health line shows which OBS widgets are open.
 
 ## 0.1.0-beta.10
 

@@ -157,7 +157,7 @@ let reportTo = null;
   for (const k of ['chat', 'alerts', 'packs']) {
     const p = await ctx.newPage(); await p.setViewportSize({ width: 1280, height: 720 });
     p.on('pageerror', e => errors.push('[' + k + ' overlay] ' + e));
-    await p.goto(`http://127.0.0.1:${port}/overlay/${k}`); ovPages[k] = p;
+    await p.goto(`http://127.0.0.1:${port}/overlay/${k}?wd=3`); ovPages[k] = p;
   }
 
   await page.bringToFront();
@@ -396,6 +396,28 @@ let reportTo = null;
   check(await page.locator('#ptsList tbody tr').count() === 1, 'search viewers');
   await page.fill('#ptsSearch', ''); 
   await page.click('nav.side a[data-page="dashboard"]'); await page.waitForTimeout(200);
+
+  // The OBS chat overlay recovers by itself when its link to the app dies without closing.
+  {
+    const healed = await ctx.newPage();
+    await healed.goto(`http://127.0.0.1:${port}/overlay/chat?wd=3`); await healed.waitForTimeout(600);
+    const chatLine = (id, text) => page.evaluate(([id, text]) => App.onChat({ kind: 'chat', id, login: 'pixelpal', name: 'pixelpal', badges: {}, text, pieces: [{ type: 'text', text }], platform: 'twitch', time: Date.now() }), [id, text]);
+    await chatLine('h1', 'before the link died');
+    await healed.waitForTimeout(300);
+    check(await healed.locator('text=before the link died').count() === 1, 'chat overlay shows chat');
+    ov.stall(); // the app forgets the OBS connection, but it stays open: nothing arrives anymore
+    await chatLine('h2', 'lost while the link was dead');
+    await healed.waitForTimeout(5500);
+    await chatLine('h3', 'back after reconnecting');
+    await healed.waitForTimeout(400);
+    check(await healed.locator('text=back after reconnecting').count() === 1, 'chat overlay reconnects by itself after a dead link');
+    await healed.close();
+    await page.waitForTimeout(4000);
+    check(await ovPages.chat.locator('text=back after reconnecting').count() === 1, 'the main chat overlay also came back on its own');
+    for (const k of ['alerts', 'packs', 'chat']) await ovPages[k].waitForTimeout(0); // they were stalled too; they reconnect on their own within 40s
+    await page.waitForTimeout(300);
+    await page.bringToFront();
+  }
 
   // Text to Speech (Pro)
   await page.click('nav.side a[data-page="pro-tts"]'); await page.waitForTimeout(300);

@@ -216,11 +216,13 @@ const App = {
     setInterval(() => { const now = Date.now(), late = now - last - 1000; last = now; if (late > 3000) this.log('app', `app was frozen or asleep for ${Math.round(late / 1000)}s`); }, 1000);
     // Once a minute: a short health line, so a log shows exactly when things went quiet.
     this.msgsThisMinute = 0;
-    setInterval(() => {
+    setInterval(async () => {
       const tw = this.tw, k = this.kick;
+      if (api.overlayInfo) { try { this.overlayViewers = (await api.overlayInfo()).viewers || {}; } catch {} }
       const ago = tw && tw.chatLastData ? Math.round((Date.now() - tw.chatLastData) / 1000) + 's ago' : 'never';
       const mem = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + ' MB' : '?';
-      this.log('health', `twitch chat ${tw ? tw.chatState : '-'} (last data ${ago}, socket ${tw && tw.chatWs ? tw.chatWs.readyState : 'none'}) · twitch events ${tw ? tw.esState : '-'} · kick ${k ? k.state : '-'} · ${this.msgsThisMinute} chat messages this minute · ${navigator.onLine ? 'online' : 'OFFLINE'} · ${document.hidden ? 'hidden' : 'visible'} · memory ${mem}`);
+      const obs = Object.entries((this.overlayViewers) || {}).filter(([, n]) => n).map(([c, n]) => `${c} ${n}`).join(', ') || 'none';
+      this.log('health', `OBS sources: ${obs} · twitch chat ${tw ? tw.chatState : '-'} (last data ${ago}, socket ${tw && tw.chatWs ? tw.chatWs.readyState : 'none'}) · twitch events ${tw ? tw.esState : '-'} · kick ${k ? k.state : '-'} · ${this.msgsThisMinute} chat messages this minute · ${navigator.onLine ? 'online' : 'OFFLINE'} · ${document.hidden ? 'hidden' : 'visible'} · memory ${mem}`);
       this.msgsThisMinute = 0;
     }, 60000);
   },

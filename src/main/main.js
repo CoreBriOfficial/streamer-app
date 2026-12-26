@@ -64,6 +64,8 @@ async function startOverlayServer(waitInBackground) {
     engineFile: path.join(__dirname, '..', 'tts', 'engine.html'),
     // OBS tells the app when a spoken message starts and ends, so the TTS page can show what's playing.
     onReport: (r) => { if (win && !win.isDestroyed()) win.webContents.send('overlay:report', r); },
+    // Which OBS sources are connected. A source dropping and coming back shows up here.
+    onClients: (ch, change, n) => mlog('overlay', `OBS ${ch} source ${change} (${n} open)`),
     getConfig: (name) => {
       if (name === 'labels') {
         const d = store.get('labelData') || {};

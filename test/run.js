@@ -614,6 +614,26 @@ test('Text to Speech: overlay server routes and the voice engine', async () => {
   eng.clearFiles(); assert.strictEqual(fs.readdirSync(dir).filter(f => f.endsWith('.wav')).length, 0);
 });
 
+test('OBS overlays get a check-in and connections are logged', async () => {
+  const seen = [];
+  const ov = createOverlayServer({ overlayDir: path.join(__dirname, '..', 'src', 'overlays'), mediaDir: os.tmpdir(), getConfig: () => undefined, beatMs: 150, onClients: (ch, change, n) => seen.push(`${ch} ${change} ${n}`) });
+  const port = await ov.listen(0).then(() => ov.server.address().port);
+  try {
+    const got = await new Promise((resolve) => {
+      const req = http.get({ host: '127.0.0.1', port, path: '/events/chat' }, (res) => {
+        let buf = '';
+        res.on('data', d => { buf += d; if (buf.includes('event: ping')) { req.destroy(); resolve(buf); } });
+      });
+    });
+    assert.match(got, /retry: 2000/);
+    assert.match(got, /event: ping\ndata: 1/);
+    await new Promise(r => setTimeout(r, 100));
+    const prev = await new Promise((resolve) => { const req = http.get({ host: '127.0.0.1', port, path: '/events/chat?preview=1' }, () => setTimeout(() => { req.destroy(); resolve(); }, 50)); });
+    await new Promise(r => setTimeout(r, 100));
+    assert.deepStrictEqual(seen, ['chat connected 1', 'chat disconnected 0'], 'previews inside the app are not logged');
+  } finally { await ov.close(); }
+});
+
 test('giveaway entries, rules and winner picks', () => {
   const g = { keyword: '!enter', who: 'everyone', open: true, round: 1, removeWinners: true, entries: [], winners: [] };
   const m = (login, text, extra = {}) => ({ kind: 'chat', login, name: login, text, platform: 'twitch', ...extra });
